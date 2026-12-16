@@ -38,6 +38,25 @@ RaporYonetimi\
 
 Kısayollar: `Ctrl+N` yeni rapor, `Ctrl+F` arama, `Ctrl+E` görünen listeyi dışa aktar.
 
+## Sabit veriler (dashboard, mağaza, ürün bilgileri)
+
+Ham Data › **Sabit Veri Ekle** ile sürekli kullandığınız Excel dosyalarını bağlayın. Dosyanın kopyası alınmaz;
+uygulama asıl dosyayı okur ve Excel'de kaydettiğiniz değişiklikleri otomatik algılar. Her sabit verinin bir
+**anahtarı** (örn. `magazalar`) ve varsayılan bir sayfası vardır; çok sayfalı dosyalarda önizlemede sayfa seçilebilir.
+Sabit veriler Analiz ve Grafikler ekranında da kaynak olarak görünür.
+
+Betiklerinizde dosya yolu yazmadan kullanmak için:
+
+```python
+from rapor_yardimci import sabit_veri, girdi, cikti_yolu
+
+magazalar = sabit_veri("magazalar")
+hedef = sabit_veri("dashboard", sayfa="Hedef")
+```
+
+Uygulama ayrıca her sabit verinin yolunu `RAPOR_SABIT_<ANAHTAR>` ortam değişkeniyle ve tüm listeyi
+`RAPOR_SABIT_JSON` dosyasıyla iletir. Örnek: `ornek_betikler/ornek_sabit_veri_birlestirme.py`.
+
 ## Kendi betiklerinizi bağlama
 
 Ayarlar › Python Betikleri › **Betik Ekle** ile `.py` dosyanızı seçin. Uygulama betiği şöyle çalıştırır:
@@ -69,4 +88,5 @@ app/right_panel.py      saat, check-list, not
 app/main_window.py      ana pencere
 app/pages/*.py          ekranlar
 assets/                 Inter yazı tipi (OFL), uygulama simgesi
+betik_kutuphanesi/      betiklerin kullandığı rapor_yardimci modülü
 ```

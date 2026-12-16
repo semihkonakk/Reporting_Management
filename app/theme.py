@@ -32,6 +32,7 @@ STATUS_STYLE = {
     "onay_bekliyor": ("#B45309", "#FFEBC7"),
     "taslak": (TEXT_MUTED, SLATE_SOFT),
     "arsiv": (PRIMARY, PRIMARY_SOFT),
+    "hata": (RED, RED_SOFT),
 }
 
 FONT_FAMILY = "Inter"

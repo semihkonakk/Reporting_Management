@@ -80,6 +80,21 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS refdata (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    sheet TEXT,
+    header_row INTEGER DEFAULT 1,
+    description TEXT DEFAULT '',
+    mtime REAL DEFAULT 0,
+    rows INTEGER DEFAULT 0,
+    cols INTEGER DEFAULT 0,
+    sheets TEXT DEFAULT '',
+    checked_at TEXT,
+    created_at TEXT
+);
 """
 
 
@@ -195,6 +210,32 @@ class Database:
 
     def delete_dataset(self, did: int) -> None:
         self.run("DELETE FROM datasets WHERE id=?", (did,))
+
+    # ------------------------------------------------------------------ sabit veriler
+    def refdatas(self, search=None):
+        if search:
+            s = f"%{search}%"
+            return self.q("SELECT * FROM refdata WHERE name LIKE ? OR key LIKE ? ORDER BY name", (s, s))
+        return self.q("SELECT * FROM refdata ORDER BY name")
+
+    def refdata(self, rid: int):
+        return self.one("SELECT * FROM refdata WHERE id=?", (rid,))
+
+    def refdata_by_key(self, key: str):
+        return self.one("SELECT * FROM refdata WHERE key=?", (key,))
+
+    def add_refdata(self, **kw) -> int:
+        kw.setdefault("created_at", now_iso())
+        cols = ",".join(kw)
+        marks = ",".join("?" for _ in kw)
+        return self.run(f"INSERT INTO refdata({cols}) VALUES ({marks})", tuple(kw.values()))
+
+    def update_refdata(self, rid: int, **kw) -> None:
+        sets = ",".join(f"{k}=?" for k in kw)
+        self.run(f"UPDATE refdata SET {sets} WHERE id=?", (*kw.values(), rid))
+
+    def delete_refdata(self, rid: int) -> None:
+        self.run("DELETE FROM refdata WHERE id=?", (rid,))
 
     # ------------------------------------------------------------------ betikler
     def scripts(self):

@@ -92,7 +92,12 @@ class AnalysisPage(Page):
     def _source_changed(self):
         src = self.source.currentData()
         try:
-            self.df = self._report_frame() if src == "reports" else services.load_dataset(self.db, src)
+            if src == "reports":
+                self.df = self._report_frame()
+            elif isinstance(src, str) and src.startswith("ref:"):
+                self.df = services.load_refdata(self.db, int(src[4:]))
+            else:
+                self.df = services.load_dataset(self.db, src)
         except Exception as e:  # noqa
             QMessageBox.critical(self, "Okunamadı", str(e))
             self.df = pd.DataFrame()
@@ -192,6 +197,8 @@ class AnalysisPage(Page):
         self.source.blockSignals(True)
         self.source.clear()
         self.source.addItem("Rapor istatistikleri", "reports")
+        for r in self.db.refdatas():
+            self.source.addItem(f"Sabit veri: {r['name']}", f"ref:{r['id']}")
         for d in self.db.datasets():
             self.source.addItem(f"Ham data: {d['name']}", d["id"])
         self.source.setCurrentIndex(max(self.source.findData(cur), 0))

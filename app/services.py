@@ -29,6 +29,61 @@ def load_dataset(db: Database, did: int) -> pd.DataFrame:
     return utils.read_table(d["file_path"], d["sheet"])
 
 
+# ---------------------------------------------------------------------- sabit veriler
+def refdata_key(name: str) -> str:
+    return utils.slug(name).lower().strip("_-") or "veri"
+
+
+def refdata_state(r) -> str:
+    """'yok' (dosya bulunamadı), 'degisti' (son kontrolden sonra değişti) ya da 'guncel'."""
+    p = Path(r["path"])
+    if not p.exists():
+        return "yok"
+    return "degisti" if abs(p.stat().st_mtime - (r["mtime"] or 0)) > 1 else "guncel"
+
+
+def refresh_refdata(db: Database, rid: int) -> None:
+    """Dosyayı yeniden okuyup satır/sütun ve sayfa bilgisini günceller."""
+    r = db.refdata(rid)
+    p = Path(r["path"])
+    if not p.exists():
+        raise FileNotFoundError(f"Dosya bulunamadı: {p}")
+    sheets = utils.sheet_names(str(p))
+    sheet = r["sheet"] if r["sheet"] in sheets else None
+    df = utils.read_table(str(p), sheet or (sheets[0] if sheets else None), header=max((r["header_row"] or 1) - 1, 0))
+    db.update_refdata(rid, mtime=p.stat().st_mtime, rows=len(df), cols=len(df.columns),
+                      sheets="|".join(sheets), checked_at=dt.datetime.now().isoformat(sep=" ", timespec="seconds"))
+
+
+def add_refdata(db: Database, path: str, name: str, key: str, sheet: str | None,
+                header_row: int = 1, description: str = "") -> int:
+    if db.refdata_by_key(key):
+        raise ValueError(f"“{key}” anahtarı zaten kullanılıyor.")
+    rid = db.add_refdata(key=key, name=name, path=path, sheet=sheet, header_row=header_row,
+                         description=description)
+    refresh_refdata(db, rid)
+    return rid
+
+
+def load_refdata(db: Database, rid: int, sheet: str | None = None) -> pd.DataFrame:
+    r = db.refdata(rid)
+    sheets = [s for s in (r["sheets"] or "").split("|") if s]
+    use = sheet or r["sheet"] or (sheets[0] if sheets else None)
+    return utils.read_table(r["path"], use, header=max((r["header_row"] or 1) - 1, 0))
+
+
+def refdata_manifest(db: Database) -> dict:
+    return {r["key"]: {"ad": r["name"], "yol": r["path"], "sayfa": r["sheet"],
+                       "baslik_satiri": r["header_row"] or 1} for r in db.refdatas()}
+
+
+def write_refdata_manifest(db: Database) -> Path:
+    import json
+    p = data_dir() / "sabit_veriler.json"
+    p.write_text(json.dumps(refdata_manifest(db), ensure_ascii=False, indent=2), encoding="utf-8")
+    return p
+
+
 # ---------------------------------------------------------------------- raporlar
 def report_folder(period: str) -> Path:
     p = data_dir() / "raporlar" / period

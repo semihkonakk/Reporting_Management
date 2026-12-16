@@ -100,18 +100,18 @@ def sheet_names(path: str) -> list[str]:
         return []
 
 
-def read_table(path: str, sheet: str | None = None, nrows: int | None = None) -> pd.DataFrame:
+def read_table(path: str, sheet: str | None = None, nrows: int | None = None, header: int = 0) -> pd.DataFrame:
     ext = Path(path).suffix.lower()
     if ext == ".csv":
         for enc in ("utf-8-sig", "cp1254", "latin-1"):
             try:
-                return pd.read_csv(path, sep=None, engine="python", encoding=enc, nrows=nrows)
+                return pd.read_csv(path, sep=None, engine="python", encoding=enc, nrows=nrows, header=header)
             except UnicodeDecodeError:
                 continue
         raise ValueError("CSV dosyası okunamadı")
     if ext == ".pdf":
         raise ValueError("PDF dosyaları tablo olarak açılamaz")
-    return pd.read_excel(path, sheet_name=sheet or 0, nrows=nrows)
+    return pd.read_excel(path, sheet_name=sheet or 0, nrows=nrows, header=header)
 
 
 # ---------------------------------------------------------------------- Excel
