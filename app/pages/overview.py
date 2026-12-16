@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 
-from PySide6.QtWidgets import QGridLayout, QPushButton
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton
 
-from .. import charts, theme, utils
+from .. import charts, services, theme, utils
+from ..icons import icon
 from ..widgets import Card, EmptyState, StatCard, make_table
 from .base import Page, attach_context_menu, fill_report_table, reports_to_frame
 
@@ -27,6 +28,12 @@ class OverviewPage(Page):
             grid.addWidget(c, 0, i)
         self.body.addLayout(grid)
 
+        self.quick = Card("Tek Tuşla Raporlar")
+        self.quick_row = QHBoxLayout()
+        self.quick_row.setSpacing(10)
+        self.quick.lay.addLayout(self.quick_row)
+        self.body.addWidget(self.quick)
+
         self.recent = Card("Son Eklenen ve İşlenen Raporlar")
         all_btn = QPushButton("Tümünü gör")
         all_btn.setObjectName("link")
@@ -47,7 +54,26 @@ class OverviewPage(Page):
         self.body.addWidget(self.flow)
         self.body.addStretch()
 
+    def _fill_quick(self):
+        from ..report_runner import run_report
+        while self.quick_row.count():
+            it = self.quick_row.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+        defs = services.report_defs(self.db)
+        for d in defs:
+            b = QPushButton("  " + d["name"])
+            b.setObjectName("primary")
+            b.setIcon(icon("play", "white", 14))
+            b.setMinimumHeight(38)
+            b.setToolTip(d["description"])
+            b.clicked.connect(lambda _=False, x=d["script_id"]: run_report(self, self.ctx, x))
+            self.quick_row.addWidget(b)
+        self.quick_row.addStretch()
+        self.quick.setVisible(bool(defs))
+
     def refresh(self):
+        self._fill_quick()
         db = self.db
         today = dt.date.today()
         week_start = today - dt.timedelta(days=today.weekday())

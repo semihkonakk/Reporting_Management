@@ -337,9 +337,13 @@ class ScriptRunDialog(QDialog):
                         move=True, **self.kw)
                     self.status.setText("Rapor oluşturuldu ✓")
                     self.status.setStyleSheet(f"color:{theme.GREEN};")
-                    self.close_btn.setText("Tamam")
-                    self.close_btn.setObjectName("primary")
-                    self.close_btn.setStyleSheet("")
+                    self.close_btn.setText("Kapat")
+                    self.stop_btn.setText("Raporu aç")
+                    self.stop_btn.setObjectName("primary")
+                    self.stop_btn.setStyleSheet(f"background:{theme.PRIMARY}; color:white; border-color:{theme.PRIMARY};")
+                    self.stop_btn.clicked.disconnect()
+                    self.stop_btn.clicked.connect(self._open_report)
+                    self.stop_btn.setEnabled(True)
                     return
                 except Exception as e:  # noqa
                     self.log.appendPlainText(f"\nKayıt hatası: {e}")
@@ -354,6 +358,12 @@ class ScriptRunDialog(QDialog):
         if code == 0:
             self.log.appendPlainText("\nBetik, --cikti argümanıyla verilen yola (veya RAPOR_CIKTI ortam "
                                      "değişkenine) bir dosya yazmalı.")
+
+    def _open_report(self):
+        r = self.db.report(self.created_id)
+        if r and r["file_path"]:
+            utils.open_path(r["file_path"])
+        self.accept()
 
     def _close(self):
         if self.created_id or (self.kw is None and self.proc.exitCode() == 0):

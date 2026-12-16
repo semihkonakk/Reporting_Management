@@ -9,7 +9,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
                                QMessageBox, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import theme, updater, utils
+from . import services, theme, updater, utils
 from .db import STATUSES
 from .dialogs import NewReportDialog, ask_export_path
 from .icons import icon, pixmap
@@ -186,7 +186,11 @@ class MainWindow(QMainWindow):
         h.addWidget(self.search)
         h.addStretch()
         new = QPushButton("  Yeni Rapor Oluştur"); new.setObjectName("primary")
-        new.setIcon(icon("plus", "white", 15)); new.clicked.connect(self.new_report)
+        new.setIcon(icon("plus", "white", 15))
+        self.new_menu = QMenu(new)
+        self.new_menu.aboutToShow.connect(self._fill_new_menu)
+        new.setMenu(self.new_menu)
+        new.setStyleSheet("QPushButton::menu-indicator{image:none; width:0;}")
         up = QPushButton("  Ham Data Yükle"); up.setIcon(icon("upload", theme.TEXT, 15))
         up.clicked.connect(self.import_data)
         ex = QPushButton("  Dışa Aktar (Excel/PDF)"); ex.setIcon(icon("download", theme.TEXT, 15))
@@ -238,6 +242,16 @@ class MainWindow(QMainWindow):
             self._st = QTimer(self); self._st.setSingleShot(True); self._st.setInterval(250)
             self._st.timeout.connect(lambda: [p.set_search(self.search.text().strip()) for p in self.pages.values()])
         self._st.start()
+
+    def _fill_new_menu(self):
+        from .report_runner import run_report
+        m = self.new_menu
+        m.clear()
+        for d in services.report_defs(self.db):
+            m.addAction(icon("play", theme.PRIMARY, 14), d["name"],
+                        lambda x=d["script_id"]: run_report(self, self.ctx, x))
+        m.addSeparator()
+        m.addAction("Özel rapor…  (Ctrl+N)", self.new_report)
 
     def new_report(self):
         period = self.pages["reports"].period if self.current_key == "reports" else "gunluk"

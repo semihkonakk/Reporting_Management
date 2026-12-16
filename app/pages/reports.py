@@ -6,7 +6,7 @@ import datetime as dt
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QPushButton, QWidget
 
-from .. import theme, utils
+from .. import services, theme, utils
 from ..db import PERIODS, STATUSES
 from ..dialogs import NewReportDialog
 from ..icons import icon
@@ -130,6 +130,10 @@ class ReportsPage(Page):
         self.refresh()
 
     def _run_script(self, sid: int):
+        if any(d["script_id"] == sid for d in services.report_defs(self.db)):
+            from ..report_runner import run_report
+            run_report(self, self.ctx, sid)
+            return
         dlg = NewReportDialog(self.db, self, period=self.period, script_id=sid)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.ctx.changed.emit()

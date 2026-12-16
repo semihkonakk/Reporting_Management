@@ -14,19 +14,89 @@ from .paths import data_dir
 
 
 # ---------------------------------------------------------------------- ham data
-def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None) -> int:
-    df = utils.read_table(src, sheet)
+def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None,
+                   source_key: str | None = None, header_row: int | None = None) -> int:
+    """Dosyayı ham_data klasörüne kopyalar. Bir raporun girdisine uyuyorsa (dosya adı deseni)
+    otomatik olarak o kaynağa bağlanır."""
+    if source_key is None:
+        hit = classify_file(db, src)
+        if hit:
+            source_key = hit["key"]
+            header_row = header_row or hit.get("baslik_satiri") or 1
+    header_row = header_row or 1
+    df = utils.read_table(src, sheet, header=header_row - 1)
     dst = utils.copy_into(src, data_dir() / "ham_data",
                           f"{dt.date.today():%Y%m%d}_{utils.slug(Path(src).stem)}")
     return db.add_dataset(
         name=name or (Path(src).stem + (f" · {sheet}" if sheet else "")),
         file_path=str(dst), original_path=src, sheet=sheet,
-        rows=len(df), cols=len(df.columns), size_bytes=dst.stat().st_size)
+        rows=len(df), cols=len(df.columns), size_bytes=dst.stat().st_size,
+        source_key=source_key, header_row=header_row, file_mtime=Path(src).stat().st_mtime)
 
 
 def load_dataset(db: Database, did: int) -> pd.DataFrame:
     d = db.dataset(did)
-    return utils.read_table(d["file_path"], d["sheet"])
+    return utils.read_table(d["file_path"], d["sheet"], header=max((d["header_row"] or 1) - 1, 0))
+
+
+# ---------------------------------------------------------------------- rapor tanımları ve kaynakları
+def report_defs(db: Database) -> list[dict]:
+    """RAPOR_GIRDILERI tanımlı betikler: tek tuşla çalışabilen raporlar."""
+    from .script_meta import read_meta
+    out = []
+    for s in db.scripts():
+        if not Path(s["path"]).exists():
+            continue
+        m = read_meta(s["path"])
+        ins = [i for i in (m.get("RAPOR_GIRDILERI") or []) if isinstance(i, dict) and i.get("ad")]
+        if not ins:
+            continue
+        for i in ins:
+            i["key"] = f"{s['id']}:{i['ad']}"
+        out.append({"script_id": s["id"], "name": m.get("RAPOR_ADI") or s["name"],
+                    "period": m.get("RAPOR_DONEMI") or s["period"] or "gunluk",
+                    "category": m.get("RAPOR_KATEGORISI") or s["category"] or "Genel",
+                    "description": m.get("RAPOR_ACIKLAMASI", ""), "inputs": ins})
+    return out
+
+
+def classify_file(db: Database, path: str) -> dict | None:
+    """Dosya adını raporların girdi desenleriyle eşleştirir."""
+    import fnmatch
+    name = Path(path).name.lower()
+    for d in report_defs(db):
+        for i in d["inputs"]:
+            if i.get("desen") and fnmatch.fnmatch(name, i["desen"].lower()):
+                return {**i, "report": d["name"]}
+    return None
+
+
+def latest_input(db: Database, key: str):
+    return db.one("SELECT * FROM datasets WHERE source_key=? ORDER BY imported_at DESC, id DESC LIMIT 1", (key,))
+
+
+def search_folder(db: Database) -> Path:
+    return Path(db.get("girdi_klasoru") or (Path.home() / "Desktop"))
+
+
+def auto_import(db: Database, rdef: dict) -> list[str]:
+    """Arama klasöründe (Masaüstü) her girdi için en yeni dosyayı bulur; daha önce yüklenmemişse içe aktarır."""
+    from .script_meta import find_latest
+    done = []
+    for i in rdef["inputs"]:
+        f = find_latest(search_folder(db), i.get("desen", ""))
+        if not f:
+            continue
+        cur = latest_input(db, i["key"])
+        if cur and cur["original_path"] == str(f) and abs((cur["file_mtime"] or 0) - f.stat().st_mtime) < 1:
+            continue
+        import_dataset(db, str(f), None, f.stem, source_key=i["key"], header_row=i.get("baslik_satiri") or 1)
+        done.append(f.name)
+    return done
+
+
+def find_today_report(db: Database, name: str, day: dt.date):
+    return db.one("SELECT * FROM reports WHERE name=? AND report_date=? AND archived=0", (name, day.isoformat()))
 
 
 # ---------------------------------------------------------------------- sabit veriler

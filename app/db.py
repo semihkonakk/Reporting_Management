@@ -108,7 +108,15 @@ class Database:
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self._seed()
+
+    def _migrate(self):
+        cols = {r["name"] for r in self.q("PRAGMA table_info(datasets)")}
+        for col, typ in (("source_key", "TEXT"), ("header_row", "INTEGER DEFAULT 1"), ("file_mtime", "REAL")):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE datasets ADD COLUMN {col} {typ}")
+        self.conn.commit()
 
     # ------------------------------------------------------------------ yardımcılar
     def q(self, sql: str, params=()) -> list[sqlite3.Row]:
