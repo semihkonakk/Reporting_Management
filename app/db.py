@@ -80,6 +80,24 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    pattern TEXT DEFAULT '',
+    header_row INTEGER DEFAULT 1,
+    description TEXT DEFAULT '',
+    created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS source_memory (
+    name_key TEXT PRIMARY KEY,
+    source_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS report_inputs (
+    script_id INTEGER,
+    input TEXT,
+    source_id INTEGER,
+    PRIMARY KEY (script_id, input)
+);
 CREATE TABLE IF NOT EXISTS refdata (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT UNIQUE NOT NULL,
@@ -113,7 +131,8 @@ class Database:
 
     def _migrate(self):
         cols = {r["name"] for r in self.q("PRAGMA table_info(datasets)")}
-        for col, typ in (("source_key", "TEXT"), ("header_row", "INTEGER DEFAULT 1"), ("file_mtime", "REAL")):
+        for col, typ in (("source_key", "TEXT"), ("header_row", "INTEGER DEFAULT 1"), ("file_mtime", "REAL"),
+                         ("source_id", "INTEGER")):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE datasets ADD COLUMN {col} {typ}")
         self.conn.commit()
@@ -218,6 +237,50 @@ class Database:
 
     def delete_dataset(self, did: int) -> None:
         self.run("DELETE FROM datasets WHERE id=?", (did,))
+
+    # ------------------------------------------------------------------ ham data kaynakları
+    def sources(self):
+        return self.q("SELECT * FROM sources ORDER BY name")
+
+    def source(self, sid):
+        return self.one("SELECT * FROM sources WHERE id=?", (sid,)) if sid else None
+
+    def add_source(self, **kw) -> int:
+        kw.setdefault("created_at", now_iso())
+        cols = ",".join(kw)
+        marks = ",".join("?" for _ in kw)
+        return self.run(f"INSERT INTO sources({cols}) VALUES ({marks})", tuple(kw.values()))
+
+    def update_source(self, sid: int, **kw) -> None:
+        sets = ",".join(f"{k}=?" for k in kw)
+        self.run(f"UPDATE sources SET {sets} WHERE id=?", (*kw.values(), sid))
+
+    def delete_source(self, sid: int) -> None:
+        self.run("UPDATE datasets SET source_id=NULL WHERE source_id=?", (sid,))
+        self.run("DELETE FROM source_memory WHERE source_id=?", (sid,))
+        self.run("DELETE FROM report_inputs WHERE source_id=?", (sid,))
+        self.run("DELETE FROM sources WHERE id=?", (sid,))
+
+    def remember(self, name_key: str, sid: int | None) -> None:
+        if not name_key:
+            return
+        if sid:
+            self.run("INSERT INTO source_memory(name_key, source_id) VALUES (?, ?) "
+                     "ON CONFLICT(name_key) DO UPDATE SET source_id=excluded.source_id", (name_key, sid))
+        else:
+            self.run("DELETE FROM source_memory WHERE name_key=?", (name_key,))
+
+    def memory_source(self, name_key: str):
+        r = self.one("SELECT source_id FROM source_memory WHERE name_key=?", (name_key,))
+        return r["source_id"] if r else None
+
+    def input_source(self, script_id: int, name: str):
+        r = self.one("SELECT source_id FROM report_inputs WHERE script_id=? AND input=?", (script_id, name))
+        return r["source_id"] if r else None
+
+    def set_input_source(self, script_id: int, name: str, sid: int) -> None:
+        self.run("INSERT INTO report_inputs(script_id, input, source_id) VALUES (?, ?, ?) "
+                 "ON CONFLICT(script_id, input) DO UPDATE SET source_id=excluded.source_id", (script_id, name, sid))
 
     # ------------------------------------------------------------------ sabit veriler
     def refdatas(self, search=None):

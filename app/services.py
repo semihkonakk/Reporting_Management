@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -15,23 +16,64 @@ from .paths import data_dir
 
 # ---------------------------------------------------------------------- ham data
 def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None,
-                   source_key: str | None = None, header_row: int | None = None) -> int:
-    """Dosyayı ham_data klasörüne kopyalar. Bir raporun girdisine uyuyorsa (dosya adı deseni)
-    otomatik olarak o kaynağa bağlanır."""
-    if source_key is None:
-        hit = classify_file(db, src)
-        if hit:
-            source_key = hit["key"]
-            header_row = header_row or hit.get("baslik_satiri") or 1
-    header_row = header_row or 1
+                   source_id: int | None = None, header_row: int | None = None, remember: bool = True) -> int:
+    """Dosyayı ham_data klasörüne kopyalar ve verilen kaynağa bağlar. remember=True ise dosya adı
+    kalıbı bu kaynakla eşleştirilir; bir sonraki benzer dosyada kaynak otomatik seçilir."""
+    src_row = db.source(source_id)
+    header_row = header_row or (src_row["header_row"] if src_row else 1) or 1
     df = utils.read_table(src, sheet, header=header_row - 1)
     dst = utils.copy_into(src, data_dir() / "ham_data",
                           f"{dt.date.today():%Y%m%d}_{utils.slug(Path(src).stem)}")
-    return db.add_dataset(
+    did = db.add_dataset(
         name=name or (Path(src).stem + (f" · {sheet}" if sheet else "")),
         file_path=str(dst), original_path=src, sheet=sheet,
         rows=len(df), cols=len(df.columns), size_bytes=dst.stat().st_size,
-        source_key=source_key, header_row=header_row, file_mtime=Path(src).stat().st_mtime)
+        source_id=source_id, header_row=header_row, file_mtime=Path(src).stat().st_mtime)
+    if remember and source_id:
+        db.remember(name_key(src), source_id)
+    return did
+
+
+def set_dataset_source(db: Database, did: int, source_id: int | None) -> None:
+    d = db.dataset(did)
+    db.run("UPDATE datasets SET source_id=? WHERE id=?", (source_id, did))
+    db.remember(name_key(d["original_path"] or d["file_path"]), source_id)
+
+
+# ---------------------------------------------------------------------- kaynak hafızası
+_AYLAR = ["ocak", "şubat", "subat", "mart", "nisan", "mayıs", "mayis", "haziran", "temmuz", "ağustos", "agustos",
+          "eylül", "eylul", "ekim", "kasım", "kasim", "aralık", "aralik",
+          "january", "february", "march", "april", "may", "june", "july", "august", "september",
+          "october", "november", "december"]
+
+
+def name_key(path: str) -> str:
+    """Dosya adından tarih/sayı kısımlarını atar: 'Vatan Stok 9 Aralık.xlsb' -> 'vatan stok'."""
+    stem = Path(path).stem.lower().replace("İ", "i")
+    words = re.split(r"[\s_\-.()]+", stem)
+    keep = [w for w in words if w and not re.search(r"\d", w) and w not in _AYLAR]
+    return " ".join(keep)
+
+
+def guess_source(db: Database, path: str) -> int | None:
+    """Önce hafızaya (daha önce aynı kalıptaki dosya hangi kaynağa yüklendiyse), sonra desenlere bakar."""
+    import fnmatch
+    sid = db.memory_source(name_key(path))
+    if sid and db.source(sid):
+        return sid
+    fname = Path(path).name.lower()
+    for s in db.sources():
+        if s["pattern"] and any(fnmatch.fnmatch(fname, p.strip().lower()) for p in s["pattern"].split(";") if p.strip()):
+            return s["id"]
+    return None
+
+
+def latest_for_source(db: Database, sid: int):
+    return db.one("SELECT * FROM datasets WHERE source_id=? ORDER BY imported_at DESC, id DESC LIMIT 1", (sid,))
+
+
+def source_file_count(db: Database, sid: int) -> int:
+    return db.one("SELECT COUNT(*) c FROM datasets WHERE source_id=?", (sid,))["c"]
 
 
 def load_dataset(db: Database, did: int) -> pd.DataFrame:
@@ -41,18 +83,19 @@ def load_dataset(db: Database, did: int) -> pd.DataFrame:
 
 # ---------------------------------------------------------------------- rapor tanımları ve kaynakları
 def report_defs(db: Database) -> list[dict]:
-    """RAPOR_GIRDILERI tanımlı betikler: tek tuşla çalışabilen raporlar."""
+    """RAPOR_GIRDILERI tanımlı betikler: tek tuşla çalışabilen raporlar. Her girdinin bağlı kaynağı
+    (source_id) hafızadan gelir; ilk çalıştırmada sorulur."""
     from .script_meta import read_meta
     out = []
     for s in db.scripts():
         if not Path(s["path"]).exists():
             continue
         m = read_meta(s["path"])
-        ins = [i for i in (m.get("RAPOR_GIRDILERI") or []) if isinstance(i, dict) and i.get("ad")]
+        ins = [dict(i) for i in (m.get("RAPOR_GIRDILERI") or []) if isinstance(i, dict) and i.get("ad")]
         if not ins:
             continue
         for i in ins:
-            i["key"] = f"{s['id']}:{i['ad']}"
+            i["source_id"] = db.input_source(s["id"], i["ad"])
         out.append({"script_id": s["id"], "name": m.get("RAPOR_ADI") or s["name"],
                     "period": m.get("RAPOR_DONEMI") or s["period"] or "gunluk",
                     "category": m.get("RAPOR_KATEGORISI") or s["category"] or "Genel",
@@ -60,37 +103,52 @@ def report_defs(db: Database) -> list[dict]:
     return out
 
 
-def classify_file(db: Database, path: str) -> dict | None:
-    """Dosya adını raporların girdi desenleriyle eşleştirir."""
-    import fnmatch
-    name = Path(path).name.lower()
+def ensure_default_sources(db: Database) -> None:
+    """Hazır raporların girdileri için, hiç eşleştirilmemişse aynı adla bir kaynak açar ve bağlar.
+    Önceki sürümde yüklenmiş dosyaları da bu kaynaklara taşır."""
     for d in report_defs(db):
         for i in d["inputs"]:
-            if i.get("desen") and fnmatch.fnmatch(name, i["desen"].lower()):
-                return {**i, "report": d["name"]}
-    return None
-
-
-def latest_input(db: Database, key: str):
-    return db.one("SELECT * FROM datasets WHERE source_key=? ORDER BY imported_at DESC, id DESC LIMIT 1", (key,))
+            if i["source_id"] and db.source(i["source_id"]):
+                continue
+            label = i.get("etiket") or i["ad"]
+            row = db.one("SELECT id FROM sources WHERE name=?", (label,))
+            sid = row["id"] if row else db.add_source(name=label, pattern=i.get("desen", ""),
+                                                      header_row=i.get("baslik_satiri") or 1)
+            db.set_input_source(d["script_id"], i["ad"], sid)
+            old_key = f"{d['script_id']}:{i['ad']}"
+            db.run("UPDATE datasets SET source_id=? WHERE source_key=? AND source_id IS NULL", (sid, old_key))
 
 
 def search_folder(db: Database) -> Path:
     return Path(db.get("girdi_klasoru") or (Path.home() / "Desktop"))
 
 
+def newest_file_for_source(db: Database, sid: int) -> Path | None:
+    folder = search_folder(db)
+    if not folder.is_dir():
+        return None
+    exts = {".xlsx", ".xlsm", ".xlsb", ".xls", ".csv"}
+    hits = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in exts
+            and not p.name.startswith("~$") and guess_source(db, str(p)) == sid]
+    return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
+
+
 def auto_import(db: Database, rdef: dict) -> list[str]:
-    """Arama klasöründe (Masaüstü) her girdi için en yeni dosyayı bulur; daha önce yüklenmemişse içe aktarır."""
-    from .script_meta import find_latest
+    """Her girdinin kaynağı için arama klasöründeki (Masaüstü) en yeni dosyayı, daha önce yüklenmemişse içe aktarır."""
     done = []
     for i in rdef["inputs"]:
-        f = find_latest(search_folder(db), i.get("desen", ""))
+        sid = i.get("source_id")
+        if not sid:
+            continue
+        f = newest_file_for_source(db, sid)
         if not f:
             continue
-        cur = latest_input(db, i["key"])
+        cur = latest_for_source(db, sid)
         if cur and cur["original_path"] == str(f) and abs((cur["file_mtime"] or 0) - f.stat().st_mtime) < 1:
             continue
-        import_dataset(db, str(f), None, f.stem, source_key=i["key"], header_row=i.get("baslik_satiri") or 1)
+        if cur and (cur["file_mtime"] or 0) > f.stat().st_mtime:
+            continue  # elle yüklenen daha yeni
+        import_dataset(db, str(f), None, f.stem, source_id=sid)
         done.append(f.name)
     return done
 

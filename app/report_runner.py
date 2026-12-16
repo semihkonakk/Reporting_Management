@@ -10,12 +10,18 @@ from . import services
 
 
 def run_report(parent, ctx, script_id: int) -> int | None:
-    from .dialogs import ScriptRunDialog
+    from .dialogs import ScriptRunDialog, SourceMapDialog
     db = ctx.db
     rdef = next((d for d in services.report_defs(db) if d["script_id"] == script_id), None)
     if rdef is None:
         return None
     today = dt.date.today()
+
+    # 0) Girdi -> kaynak eşleşmesi yoksa bir kez sor (hatırlanır)
+    if any(not i["source_id"] or not db.source(i["source_id"]) for i in rdef["inputs"]):
+        if SourceMapDialog(db, rdef, parent).exec() != SourceMapDialog.DialogCode.Accepted:
+            return None
+        ctx.changed.emit()
 
     # 1) Ham data eksik ya da masaüstünde daha yenisi varsa kendiliğinden içe aktar
     QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -31,8 +37,9 @@ def run_report(parent, ctx, script_id: int) -> int | None:
     if imported:
         ctx.changed.emit()
 
-    latest = {i["ad"]: services.latest_input(db, i["key"]) for i in rdef["inputs"]}
-    missing = [i.get("etiket") or i["ad"] for i in rdef["inputs"] if latest[i["ad"]] is None]
+    latest = {i["ad"]: services.latest_for_source(db, i["source_id"]) for i in rdef["inputs"]}
+    missing = [f"{i.get('etiket') or i['ad']}  (kaynak: {db.source(i['source_id'])['name']})"
+               for i in rdef["inputs"] if latest[i["ad"]] is None]
     if missing:
         box = QMessageBox(parent)
         box.setIcon(QMessageBox.Icon.Warning)

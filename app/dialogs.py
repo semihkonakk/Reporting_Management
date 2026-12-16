@@ -651,3 +651,191 @@ class InputsDialog(QDialog):
             return
         self.result_paths = dict(self.paths)
         self.accept()
+
+
+class SourceDialog(QDialog):
+    """Ham data kaynağı ekleme / düzenleme."""
+
+    def __init__(self, db: Database, sid: int | None = None, parent=None, example_file: str | None = None):
+        super().__init__(parent)
+        self.db, self.sid = db, sid
+        s = db.source(sid)
+        self.setWindowTitle("Kaynağı Düzenle" if s else "Yeni Ham Data Kaynağı")
+        self.setMinimumWidth(520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        t = QLabel(self.windowTitle()); t.setObjectName("h2"); lay.addWidget(t)
+        info = QLabel("Kaynak, aynı türden gelen günlük/haftalık dosyaların grubudur (örn. “Teknosa satış”). "
+                      "Bir dosyayı bir kez bu kaynağa yüklediğinizde, benzer adlı dosyalar sonraki seferlerde "
+                      "otomatik olarak bu kaynağa önerilir.")
+        info.setObjectName("muted"); info.setWordWrap(True)
+        lay.addWidget(info)
+        form = QFormLayout(); form.setSpacing(10)
+        self.name = QLineEdit(s["name"] if s else "")
+        self.name.setPlaceholderText("Örn. Teknosa satış ve stok")
+        self.pattern = QLineEdit(s["pattern"] if s else "")
+        self.pattern.setPlaceholderText("İsteğe bağlı, örn. Teknosa*.xlsb")
+        if not s and example_file:
+            from .services import name_key
+            self.name.setText(name_key(example_file).title())
+        self.header = QSpinBox(); self.header.setRange(1, 50)
+        self.header.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.header.setValue(s["header_row"] if s else 1)
+        self.desc = QLineEdit(s["description"] if s else "")
+        form.addRow("Kaynak adı", self.name)
+        form.addRow("Dosya adı kalıbı", self.pattern)
+        form.addRow("Başlık satırı", self.header)
+        form.addRow("Açıklama", self.desc)
+        lay.addLayout(form)
+        hint = QLabel("Kalıpta * herhangi bir metin demektir. Birden çok kalıbı ; ile ayırabilirsiniz. "
+                      "Boş bırakırsanız uygulama dosya adlarını yüklediğiniz dosyalardan öğrenir.")
+        hint.setObjectName("muted"); hint.setWordWrap(True)
+        lay.addWidget(hint)
+        lay.addLayout(_dialog_buttons(self, "Kaydet"))
+        self.ok_button.clicked.connect(self._save)
+
+    def _save(self):
+        name = self.name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Eksik bilgi", "Kaynak adı gerekli.")
+            return
+        other = self.db.one("SELECT id FROM sources WHERE name=?", (name,))
+        if other and other["id"] != self.sid:
+            QMessageBox.warning(self, "Aynı ad", f"“{name}” adında bir kaynak zaten var.")
+            return
+        kw = dict(name=name, pattern=self.pattern.text().strip(), header_row=self.header.value(),
+                  description=self.desc.text().strip())
+        if self.sid:
+            self.db.update_source(self.sid, **kw)
+        else:
+            self.sid = self.db.add_source(**kw)
+        self.accept()
+
+
+NEW_SOURCE = "__new__"
+
+
+def source_combo(db: Database, current=None, allow_none=True) -> QComboBox:
+    c = QComboBox()
+    if allow_none:
+        c.addItem("(Kaynaksız)", None)
+    for s in db.sources():
+        c.addItem(s["name"], s["id"])
+    c.addItem("+ Yeni kaynak…", NEW_SOURCE)
+    i = c.findData(current)
+    c.setCurrentIndex(max(i, 0))
+    c._last = c.currentData()
+
+    def changed(_i):
+        if c.currentData() != NEW_SOURCE:
+            c._last = c.currentData()
+            return
+        dlg = SourceDialog(db, None, c.window(), getattr(c, "_example", None))
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            c.blockSignals(True)
+            c.insertItem(c.count() - 1, db.source(dlg.sid)["name"], dlg.sid)
+            c.setCurrentIndex(c.findData(dlg.sid))
+            c.blockSignals(False)
+            c._last = dlg.sid
+        else:
+            c.setCurrentIndex(max(c.findData(c._last), 0))
+    c.currentIndexChanged.connect(changed)
+    return c
+
+
+class UploadDialog(QDialog):
+    """Yüklenecek her dosya için kaynak (ve gerekiyorsa sayfa) seçimi. Kaynak hafızadan önceden seçilir."""
+
+    def __init__(self, db: Database, paths: list[str], parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.paths = paths
+        self.result: list[tuple[str, str | None, int | None]] = []
+        self.setWindowTitle("Ham Data Yükle")
+        self.setMinimumWidth(760)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(10)
+        t = QLabel(f"{len(paths)} dosya yüklenecek"); t.setObjectName("h2"); lay.addWidget(t)
+        sub = QLabel("Her dosyanın hangi kaynağa ait olduğunu seçin. Seçiminiz hatırlanır; "
+                     "benzer adlı dosyalar sonraki seferlerde kendiliğinden bu kaynağa önerilir.")
+        sub.setObjectName("muted"); sub.setWordWrap(True)
+        lay.addWidget(sub)
+        grid = QFormLayout(); grid.setSpacing(8)
+        self.rows = []
+        for p in paths:
+            guess = services.guess_source(db, p)
+            row = QHBoxLayout()
+            combo = source_combo(db, guess)
+            combo._example = p
+            combo.setMinimumWidth(260)
+            row.addWidget(combo, 1)
+            sheets = utils.sheet_names(p)
+            sheet = None
+            if len(sheets) > 1:
+                sheet = QComboBox()
+                for s in sheets:
+                    sheet.addItem(f"Sayfa: {s}", s)
+                sheet.addItem("Tüm sayfalar", "__all__")
+                row.addWidget(sheet)
+            name = QLabel(Path(p).name)
+            name.setToolTip(p)
+            if guess:
+                name.setText(f"{Path(p).name}  ✓")
+            grid.addRow(name, row)
+            self.rows.append((p, combo, sheet, sheets))
+        lay.addLayout(grid)
+        lay.addLayout(_dialog_buttons(self, "Yükle"))
+        self.ok_button.clicked.connect(self._ok)
+
+    def _ok(self):
+        out = []
+        for p, combo, sheet, sheets in self.rows:
+            sid = combo.currentData() if combo.currentData() != NEW_SOURCE else None
+            if sheet is None:
+                out.append((p, None, sid))
+            elif sheet.currentData() == "__all__":
+                out += [(p, s, sid) for s in sheets]
+            else:
+                out.append((p, sheet.currentData(), sid))
+        self.result = out
+        self.accept()
+
+
+class SourceMapDialog(QDialog):
+    """Raporun girdilerini ham data kaynaklarına bağlar (bir kez sorulur, hatırlanır)."""
+
+    def __init__(self, db: Database, rdef: dict, parent=None):
+        super().__init__(parent)
+        self.db, self.rdef = db, rdef
+        self.setWindowTitle(rdef["name"])
+        self.setMinimumWidth(620)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        t = QLabel(f"{rdef['name']} · Kaynak seçimi"); t.setObjectName("h2"); lay.addWidget(t)
+        sub = QLabel("Rapor her girdisini hangi ham data kaynağından alsın? Bu seçim hatırlanır; "
+                     "Ham Data ekranından istediğiniz zaman değiştirebilirsiniz.")
+        sub.setObjectName("muted"); sub.setWordWrap(True)
+        lay.addWidget(sub)
+        form = QFormLayout(); form.setSpacing(8)
+        self.combos = {}
+        for i in rdef["inputs"]:
+            c = source_combo(db, i.get("source_id"), allow_none=False)
+            c.setMinimumWidth(280)
+            form.addRow(i.get("etiket") or i["ad"], c)
+            self.combos[i["ad"]] = c
+        lay.addLayout(form)
+        lay.addLayout(_dialog_buttons(self, "Kaydet"))
+        self.ok_button.clicked.connect(self._ok)
+
+    def _ok(self):
+        for ad, c in self.combos.items():
+            if c.currentData() in (None, NEW_SOURCE):
+                QMessageBox.warning(self, "Eksik", "Her girdi için bir kaynak seçin.")
+                return
+        for ad, c in self.combos.items():
+            self.db.set_input_source(self.rdef["script_id"], ad, c.currentData())
+            for i in self.rdef["inputs"]:
+                if i["ad"] == ad:
+                    i["source_id"] = c.currentData()
+        self.accept()

@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         main.addLayout(body, 1)
         h.addLayout(main, 1)
 
+        self.setAcceptDrops(True)
         self.ctx.changed.connect(self.refresh_all)
         self.ctx.navigate.connect(self.go)
         self.search.textChanged.connect(self._search_debounce)
@@ -304,6 +305,36 @@ class MainWindow(QMainWindow):
         self.right.refresh()
         cur = self.stack.currentWidget()
         cur.refresh()  # diğer sayfalar açıldıklarında yenilenir
+
+    # ------------------------------------------------------------------ sürükle bırak
+    @staticmethod
+    def _drop_paths(e) -> list[str]:
+        from .pages.rawdata import DATA_EXTS
+        if not e.mimeData().hasUrls():
+            return []
+        return [u.toLocalFile() for u in e.mimeData().urls()
+                if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in DATA_EXTS]
+
+    def dragEnterEvent(self, e):
+        if self._drop_paths(e):
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):
+        if self._drop_paths(e):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = self._drop_paths(e)
+        if not paths:
+            return
+        e.acceptProposedAction()
+        self.go("raw")
+        QTimer.singleShot(0, lambda: self._import_paths(paths))
+
+    def _import_paths(self, paths):
+        did = import_dialog(self, self.ctx, paths)
+        if did:
+            self.pages["raw"].show_dataset(did)
 
     def _bg_checked(self, info: dict):
         if info.get("count"):

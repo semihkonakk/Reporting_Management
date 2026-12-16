@@ -6,50 +6,78 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import QFileSystemWatcher, QSortFilterProxyModel, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QVBoxLayout, QDialog, QFileDialog, QInputDialog, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
+                               QVBoxLayout, QDialog, QFileDialog, QInputDialog, QMessageBox,
                                QPushButton, QTableView, QTableWidgetItem)
 
 from .. import services, theme, utils
-from ..dialogs import NewReportDialog, RefDataDialog, ask_export_path
-from ..icons import icon
+from ..dialogs import NewReportDialog, RefDataDialog, SourceDialog, UploadDialog, ask_export_path, source_combo
+from ..icons import icon, pixmap
 from ..widgets import (Badge, Card, DataFrameModel, EmptyState, SearchBox, actions_cell, fit_widget_columns,
                        icon_button, label, make_table, setup_view)
 from .base import Page
 
 COLS = ["Veri Seti", "Kaynak", "Satır", "Sütun", "Boyut", "Yüklenme", "İşlemler"]
-SRC_COLS = ["Ham Data", "Son Yüklenen Dosya", "Dosya Tarihi", "Durum"]
+SRC_COLS = ["Rapor Girdisi", "Kaynak", "Son Dosya", "Durum"]
+SOURCE_COLS = ["Kaynak", "Dosya Adı Kalıbı", "Son Yüklenen Dosya", "Dosya Tarihi", "Dosya", "Durum", "İşlemler"]
 REF_COLS = ["Sabit Veri", "Anahtar", "Sayfa", "Satır", "Son Kayıt", "Durum", "İşlemler"]
 
 
-def import_dialog(parent, ctx) -> int | None:
-    paths, _ = QFileDialog.getOpenFileNames(parent, "Ham data yükle", "",
-                                            "Veri dosyaları (*.xlsx *.xlsm *.xlsb *.xls *.csv);;Tümü (*)")
+DATA_EXTS = (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv")
+
+
+def import_dialog(parent, ctx, paths: list[str] | None = None) -> int | None:
+    """Dosya seçtirir (ya da sürüklenen dosyaları alır), her biri için kaynak sorar ve içe aktarır."""
+    if paths is None:
+        paths, _ = QFileDialog.getOpenFileNames(parent, "Ham data yükle", str(services.search_folder(ctx.db)),
+                                                "Veri dosyaları (*.xlsx *.xlsm *.xlsb *.xls *.csv);;Tümü (*)")
+    paths = [p for p in paths if Path(p).suffix.lower() in DATA_EXTS]
+    if not paths:
+        return None
+    dlg = UploadDialog(ctx.db, paths, parent)
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return None
     last = None
-    for p in paths:
-        sheets = utils.sheet_names(p)
-        chosen = [None]
-        if services.classify_file(ctx.db, p):
-            sheets = []  # rapor kaynağı: betik ilk sayfayı okur
-        if len(sheets) > 1:
-            items = ["Tüm sayfalar (ayrı veri setleri)"] + sheets
-            s, ok = QInputDialog.getItem(parent, "Sayfa seçin", f"{Path(p).name} içinden hangi sayfa?", items, 0, False)
-            if not ok:
-                continue
-            chosen = sheets if s == items[0] else [s]
-        elif sheets:
-            chosen = [sheets[0]]
-        for s in chosen:
-            try:
-                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-                try:
-                    last = services.import_dataset(ctx.db, p, s, Path(p).stem + (f" · {s}" if len(sheets) > 1 else ""))
-                finally:
-                    QApplication.restoreOverrideCursor()
-            except Exception as e:  # noqa
-                QMessageBox.critical(parent, "Yüklenemedi", f"{Path(p).name}: {e}")
+    multi = {p for p, s, _ in dlg.result if s}
+    for p, sheet, sid in dlg.result:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            last = services.import_dataset(ctx.db, p, sheet, Path(p).stem + (f" · {sheet}" if p in multi else ""),
+                                           source_id=sid)
+        except Exception as e:  # noqa
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(parent, "Yüklenemedi", f"{Path(p).name}: {e}")
+            continue
+        QApplication.restoreOverrideCursor()
     if last:
         ctx.changed.emit()
     return last
+
+
+class DropZone(QFrame):
+    def __init__(self, on_click):
+        super().__init__()
+        self.setObjectName("dropZone")
+        self.setStyleSheet(f"QFrame#dropZone {{ border: 2px dashed {theme.BORDER_STRONG}; border-radius: 12px; "
+                           f"background: {theme.SURFACE}; }} QFrame#dropZone:hover {{ border-color: {theme.PRIMARY}; "
+                           f"background: {theme.PRIMARY_SOFT}; }}")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(96)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.addStretch()
+        ic = QLabel(); ic.setPixmap(pixmap("upload", theme.PRIMARY, 26))
+        lay.addWidget(ic)
+        col = QVBoxLayout(); col.setSpacing(2)
+        t = label("Ham data dosyalarını buraya sürükleyin"); t.setStyleSheet("font-weight:600; font-size:14px;")
+        col.addWidget(t)
+        col.addWidget(label("ya da tıklayıp seçin · .xlsx, .xlsb, .xls, .csv · birden çok dosya olabilir", "muted"))
+        lay.addLayout(col)
+        lay.addStretch()
+        self._on_click = on_click
+
+    def mousePressEvent(self, e):
+        self._on_click()
 
 
 class RawDataPage(Page):
@@ -60,7 +88,27 @@ class RawDataPage(Page):
         self.df = pd.DataFrame()
         self.header("Ham Data", "Sabit verilerinizi bağlayın, günlük Excel kaynaklarınızı yükleyin ve rapora dönüştürün")
 
-        # Rapor kaynakları (raporların ihtiyaç duyduğu günlük ham datalar)
+        self.body.addWidget(DropZone(self._import))
+
+        # Ham data kaynakları (kullanıcının tanımladığı gruplar)
+        self.sources_card = Card("Ham Data Kaynakları")
+        add_src = QPushButton("Kaynak Ekle")
+        add_src.setObjectName("primary")
+        add_src.setIcon(icon("plus", "white", 15))
+        add_src.clicked.connect(self._add_source)
+        self.sources_card.header.addWidget(add_src)
+        self.sources_card.lay.addWidget(label("Aynı türden gelen dosyaları bir kaynakta toplayın (örn. “Teknosa satış”, "
+                                              "“Haftalık bayi listesi”). Yüklediğiniz dosyanın kaynağı hatırlanır; "
+                                              "raporlar verilerini bu kaynaklardan alır.", "sub", wrap=True))
+        self.sources_table = make_table(SOURCE_COLS, stretch_col=2)
+        self.sources_table.horizontalHeader().setStretchLastSection(False)
+        self.sources_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sources_empty = EmptyState("database", "Henüz kaynak yok", "‘Kaynak Ekle’ ile ilk kaynağınızı oluşturun.")
+        self.sources_card.lay.addWidget(self.sources_table)
+        self.sources_card.lay.addWidget(self.sources_empty)
+        self.body.addWidget(self.sources_card)
+
+        # Rapor hazırlığı (raporların ihtiyaç duyduğu kaynaklar)
         self.src_box = QVBoxLayout()
         self.src_box.setSpacing(18)
         self.body.addLayout(self.src_box)
@@ -148,6 +196,24 @@ class RawDataPage(Page):
         if NewReportDialog(self.db, self, dataset_id=did).exec() == QDialog.DialogCode.Accepted:
             self.ctx.changed.emit()
 
+    def _change_source(self, did, btn):
+        m = QMenu(btn)
+        cur = self.db.dataset(did)["source_id"]
+        for s in self.db.sources():
+            a = m.addAction(("✓  " if s["id"] == cur else "     ") + s["name"])
+            a.triggered.connect(lambda _=False, x=s["id"]: (services.set_dataset_source(self.db, did, x), self.ctx.changed.emit()))
+        m.addSeparator()
+        m.addAction("Kaynaktan çıkar", lambda: (services.set_dataset_source(self.db, did, None), self.ctx.changed.emit()))
+        m.addAction("+ Yeni kaynak…", lambda: self._new_source_for(did))
+        m.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _new_source_for(self, did):
+        d = self.db.dataset(did)
+        dlg = SourceDialog(self.db, None, self, d["original_path"] or d["file_path"])
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            services.set_dataset_source(self.db, did, dlg.sid)
+            self.ctx.changed.emit()
+
     def _export(self, did):
         d = self.db.dataset(did)
         dst = ask_export_path(self, d["name"])
@@ -194,17 +260,84 @@ class RawDataPage(Page):
         from ..report_runner import run_report
         run_report(self, self.ctx, rdef["script_id"])
 
+    def _add_source(self):
+        if SourceDialog(self.db, None, self).exec() == QDialog.DialogCode.Accepted:
+            self.ctx.changed.emit()
+
+    def _edit_source(self, sid):
+        if SourceDialog(self.db, sid, self).exec() == QDialog.DialogCode.Accepted:
+            self.ctx.changed.emit()
+
+    def _delete_source(self, sid):
+        s = self.db.source(sid)
+        if QMessageBox.question(self, "Kaynağı sil", f"“{s['name']}” kaynağı silinsin mi?\n"
+                                "Yüklenen dosyalar silinmez, yalnızca kaynaksız kalır.") == QMessageBox.StandardButton.Yes:
+            self.db.delete_source(sid)
+            self.ctx.changed.emit()
+
+    def _status_badge(self, ds):
+        today = dt.date.today()
+        if ds is None:
+            return Badge("hata", "Dosya yok"), False
+        when = dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"] else dt.datetime.fromisoformat(ds["imported_at"])
+        if when.date() >= today:
+            return Badge("tamamlandi", "Bugün"), True
+        return Badge("incelemede", f"{(today - when.date()).days} gün önce"), False
+
+    def _fill_source_table(self):
+        t = self.sources_table
+        t.setRowCount(0)
+        rows = self.db.sources()
+        for s in rows:
+            ds = services.latest_for_source(self.db, s["id"])
+            r = t.rowCount()
+            t.insertRow(r)
+            it = QTableWidgetItem(s["name"])
+            it.setData(Qt.ItemDataRole.UserRole, s["id"])
+            it.setToolTip(s["description"] or s["name"])
+            t.setItem(r, 0, it)
+            t.setItem(r, 1, QTableWidgetItem(s["pattern"] or "(öğreniliyor)"))
+            if ds:
+                f = QTableWidgetItem(Path(ds["original_path"] or ds["file_path"]).name)
+                f.setToolTip(ds["original_path"] or "")
+                when = dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"] else dt.datetime.fromisoformat(ds["imported_at"])
+                t.setItem(r, 2, f)
+                t.setItem(r, 3, QTableWidgetItem(when.strftime("%d.%m.%Y %H:%M")))
+            else:
+                t.setItem(r, 2, QTableWidgetItem("-"))
+                t.setItem(r, 3, QTableWidgetItem("-"))
+            t.setItem(r, 4, QTableWidgetItem(str(services.source_file_count(self.db, s["id"]))))
+            t.setCellWidget(r, 5, self._status_badge(ds)[0])
+            sid = s["id"]
+            b1 = icon_button("eye", "Son dosyayı önizle")
+            b1.setEnabled(ds is not None)
+            if ds:
+                b1.clicked.connect(lambda _=False, x=ds["id"]: self.show_dataset(x))
+            b2 = icon_button("pencil", "Düzenle"); b2.clicked.connect(lambda _=False, x=sid: self._edit_source(x))
+            b3 = icon_button("trash", "Kaynağı sil", theme.RED); b3.clicked.connect(lambda _=False, x=sid: self._delete_source(x))
+            t.setCellWidget(r, 6, actions_cell([b1, b2, b3]))
+        fit_widget_columns(t)
+        t.setMinimumHeight(min(60 + 44 * max(len(rows), 1), 60 + 44 * 10))
+        t.setVisible(bool(rows))
+        self.sources_empty.setVisible(not rows)
+
+    def _map_input(self, rdef, ad, combo):
+        sid = combo.currentData()
+        if sid and sid != "__new__":
+            self.db.set_input_source(rdef["script_id"], ad, sid)
+            QTimer.singleShot(0, self.ctx.changed.emit)
+
     def _fill_sources(self, defs):
+        self._fill_source_table()
         while self.src_box.count():
             it = self.src_box.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        today = dt.date.today()
         for d in defs:
-            card = Card(f"Rapor Kaynakları · {d['name']}")
+            card = Card(f"Rapor Hazırlığı · {d['name']}")
             pull = QPushButton("Masaüstünden al")
             pull.setIcon(icon("download", "#1E293B", 15))
-            pull.setToolTip(f"{services.search_folder(self.db)} klasöründeki en yeni dosyaları içe aktarır")
+            pull.setToolTip(f"{services.search_folder(self.db)} klasöründeki en yeni dosyaları ilgili kaynaklara yükler")
             pull.clicked.connect(lambda _=False, x=d: self._pull_desktop(x))
             run = QPushButton("Raporu oluştur")
             run.setObjectName("primary")
@@ -212,35 +345,34 @@ class RawDataPage(Page):
             run.clicked.connect(lambda _=False, x=d: self._run(x))
             card.header.addWidget(pull)
             card.header.addWidget(run)
-            t = make_table(SRC_COLS, stretch_col=1)
+            t = make_table(SRC_COLS, stretch_col=2)
             t.horizontalHeader().setStretchLastSection(False)
             t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             ready = 0
             for i in d["inputs"]:
-                ds = services.latest_input(self.db, i["key"])
                 r = t.rowCount()
                 t.insertRow(r)
                 t.setItem(r, 0, QTableWidgetItem(i.get("etiket") or i["ad"]))
-                if ds is None:
-                    t.setItem(r, 1, QTableWidgetItem(f"Bekleniyor: {i.get('desen', '')}"))
-                    t.setItem(r, 2, QTableWidgetItem("-"))
-                    t.setCellWidget(r, 3, Badge("hata", "Yok"))
-                    continue
-                when = dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"] else dt.datetime.fromisoformat(ds["imported_at"])
-                it = QTableWidgetItem(Path(ds["original_path"] or ds["file_path"]).name)
-                it.setToolTip(ds["original_path"] or "")
-                t.setItem(r, 1, it)
-                t.setItem(r, 2, QTableWidgetItem(when.strftime("%d.%m.%Y %H:%M")))
-                if when.date() >= today:
-                    t.setCellWidget(r, 3, Badge("tamamlandi", "Bugün"))
-                    ready += 1
+                combo = source_combo(self.db, i.get("source_id"), allow_none=False)
+                combo.setMinimumHeight(30)
+                combo.currentIndexChanged.connect(lambda _i, x=d, a=i["ad"], c=combo: self._map_input(x, a, c))
+                t.setCellWidget(r, 1, combo)
+                ds = services.latest_for_source(self.db, i["source_id"]) if i.get("source_id") else None
+                if ds:
+                    f = QTableWidgetItem(Path(ds["original_path"] or ds["file_path"]).name)
+                    f.setToolTip(ds["original_path"] or "")
+                    t.setItem(r, 2, f)
                 else:
-                    t.setCellWidget(r, 3, Badge("incelemede", f"{(today - when.date()).days} gün önce"))
+                    t.setItem(r, 2, QTableWidgetItem("-"))
+                badge, ok = self._status_badge(ds)
+                ready += ok
+                t.setCellWidget(r, 3, badge)
             fit_widget_columns(t)
+            t.setColumnWidth(1, 260)
             t.setMinimumHeight(60 + 44 * len(d["inputs"]))
             t.setMaximumHeight(60 + 44 * len(d["inputs"]))
             card.lay.addWidget(t)
-            card.lay.addWidget(label(f"{ready}/{len(d['inputs'])} ham data bugün güncel. ‘Raporu oluştur’ eksikleri "
+            card.lay.addWidget(label(f"{ready}/{len(d['inputs'])} girdi bugün güncel. ‘Raporu oluştur’ eksik dosyaları "
                                      f"{services.search_folder(self.db)} klasöründen kendisi alır.", "muted", wrap=True))
             self.src_box.addWidget(card)
 
@@ -395,7 +527,7 @@ class RawDataPage(Page):
 
     def refresh(self):
         defs = services.report_defs(self.db)
-        labels = {i["key"]: i.get("etiket") or i["ad"] for d in defs for i in d["inputs"]}
+        labels = {s["id"]: s["name"] for s in self.db.sources()}
         self._fill_sources(defs)
         refs = self._fill_refs()
         rows = self.db.datasets(self.search_text or None)
@@ -406,12 +538,13 @@ class RawDataPage(Page):
             it = QTableWidgetItem(r["name"])
             it.setData(Qt.ItemDataRole.UserRole, r["id"])
             self.table.setItem(i, 0, it)
-            for c, v in enumerate([labels.get(r["source_key"] or "", "-"), f"{r['rows']:,}".replace(",", "."), str(r["cols"]),
+            for c, v in enumerate([labels.get(r["source_id"], "(kaynaksız)"), f"{r['rows']:,}".replace(",", "."), str(r["cols"]),
                                    utils.fmt_size(r["size_bytes"]), utils.fmt_dt(r["imported_at"], True)], 1):
                 self.table.setItem(i, c, QTableWidgetItem(v))
             did = r["id"]
             b1 = icon_button("eye", "Önizle"); b1.clicked.connect(lambda _=False, x=did: self.show_dataset(x))
-            b2 = icon_button("sheet", "Bu veriden rapor oluştur", theme.PRIMARY); b2.clicked.connect(lambda _=False, x=did: self._report(x))
+            b2 = icon_button("database", "Kaynağı değiştir", theme.PRIMARY)
+            b2.clicked.connect(lambda _=False, x=did, b=b2: self._change_source(x, b))
             b3 = icon_button("download", "Excel/PDF olarak dışa aktar"); b3.clicked.connect(lambda _=False, x=did: self._export(x))
             b4 = icon_button("folder", "Orijinal dosyanın klasörünü aç")
             b4.clicked.connect(lambda _=False, p=r["original_path"] or r["file_path"]: utils.open_path(Path(p).parent))
