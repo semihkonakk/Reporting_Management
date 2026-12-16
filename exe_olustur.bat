@@ -6,7 +6,7 @@ if not exist .venv (
 )
 .venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\python -m pip install -r requirements.txt pyinstaller
-.venv\Scripts\pyinstaller --noconfirm --windowed --name RaporYonetimi --icon assets\app.ico --add-data "assets;assets" --add-data "ornek_betikler;ornek_betikler" main.py
+.venv\Scripts\pyinstaller --noconfirm --windowed --name RaporYonetimi --icon assets\app.ico --add-data "assets;assets" --add-data "ornek_betikler;ornek_betikler" --add-data "betik_kutuphanesi;betik_kutuphanesi" main.py
 echo.
 echo Hazir: dist\RaporYonetimi\RaporYonetimi.exe
 pause
