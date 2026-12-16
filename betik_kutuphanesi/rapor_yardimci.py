@@ -51,6 +51,8 @@ def sabit_veri(anahtar: str, sayfa: str | int | None = None, **kwargs) -> pd.Dat
     if not v:
         raise KeyError(f"'{anahtar}' adında sabit veri tanımlı değil. Tanımlılar: {', '.join(sabit_veriler()) or '-'}")
     kwargs.setdefault("header", max(int(v.get("baslik_satiri") or 1) - 1, 0))
+    if v["yol"].lower().endswith(".xlsb"):
+        kwargs.setdefault("engine", "pyxlsb")
     return pd.read_excel(v["yol"], sheet_name=sayfa if sayfa is not None else (v.get("sayfa") or 0), **kwargs)
 
 
@@ -64,6 +66,8 @@ def girdi(**kwargs) -> pd.DataFrame | None:
         return None
     if p.lower().endswith(".csv"):
         return pd.read_csv(p, sep=None, engine="python", **kwargs)
+    if p.lower().endswith(".xlsb"):
+        kwargs.setdefault("engine", "pyxlsb")
     return pd.read_excel(p, **kwargs)
 
 

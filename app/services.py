@@ -57,11 +57,22 @@ def refresh_refdata(db: Database, rid: int) -> None:
 
 def add_refdata(db: Database, path: str, name: str, key: str, sheet: str | None,
                 header_row: int = 1, description: str = "") -> int:
-    if db.refdata_by_key(key):
+    old = db.refdata_by_key(key)
+    if old and not old["checked_at"]:
+        db.delete_refdata(old["id"])  # daha önce hiç okunamamış yarım kayıt
+        old = None
+    if old:
         raise ValueError(f"“{key}” anahtarı zaten kullanılıyor.")
     rid = db.add_refdata(key=key, name=name, path=path, sheet=sheet, header_row=header_row,
                          description=description)
-    refresh_refdata(db, rid)
+    try:
+        refresh_refdata(db, rid)
+    except Exception as e:
+        db.delete_refdata(rid)  # okunamayan dosya kayıtta takılı kalmasın
+        if Path(path).suffix.lower() == ".xlsb" and "pyxlsb" in str(e):
+            raise ValueError(".xlsb dosyaları için 'pyxlsb' paketi gerekli. PowerShell'de:\n"
+                             ".venv\\Scripts\\python -m pip install -r requirements.txt") from e
+        raise ValueError(f"Dosya okunamadı: {e}") from e
     return rid
 
 
@@ -173,7 +184,7 @@ def export_report_file(db: Database, rid: int, dst: str) -> None:
         raise FileNotFoundError("Rapor dosyası bulunamadı.")
     if dst.lower().endswith(".pdf"):
         utils.file_to_pdf(src, dst, r["name"])
-    elif Path(src).suffix.lower() in (".xlsx", ".xlsm", ".xls", ".csv"):
+    elif Path(src).suffix.lower() in (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv"):
         if Path(src).suffix.lower() == Path(dst).suffix.lower():
             shutil.copy2(src, dst)
         else:
