@@ -153,7 +153,7 @@ class SettingsPage(Page):
         inp = None
         if s["needs_input"]:
             inp, _ = QFileDialog.getOpenFileName(self, "Test için girdi dosyası (isteğe bağlı)", "",
-                                                 "Veri (*.xlsx *.xlsm *.xls *.csv)")
+                                                 "Veri (*.xlsx *.xlsm *.xlsb *.xls *.csv)")
             inp = inp or None
         ScriptRunDialog(self.db, sid, inp, None, self).exec()
 

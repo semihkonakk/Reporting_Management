@@ -176,7 +176,7 @@ class NewReportDialog(QDialog):
 
     def _pick_script_input(self):
         if self.script_input.currentData() == "file":
-            p, _ = QFileDialog.getOpenFileName(self, "Girdi dosyası", "", "Veri (*.xlsx *.xlsm *.xls *.csv);;Tümü (*)")
+            p, _ = QFileDialog.getOpenFileName(self, "Girdi dosyası", "", "Veri (*.xlsx *.xlsm *.xlsb *.xls *.csv);;Tümü (*)")
             if p:
                 self.script_input_file = p
                 self.script_input.setItemText(1, f"Dosya: {Path(p).name}")
@@ -184,7 +184,7 @@ class NewReportDialog(QDialog):
                 self.script_input.setCurrentIndex(0)
 
     def _pick_file(self):
-        p, _ = QFileDialog.getOpenFileName(self, "Rapor dosyası", "", "Raporlar (*.xlsx *.xlsm *.xls *.csv *.pdf *.docx);;Tümü (*)")
+        p, _ = QFileDialog.getOpenFileName(self, "Rapor dosyası", "", "Raporlar (*.xlsx *.xlsm *.xlsb *.xls *.csv *.pdf *.docx);;Tümü (*)")
         if p:
             self.file_edit.setText(p)
             if not self.name.text().strip():
@@ -507,7 +507,7 @@ class RefDataDialog(QDialog):
 
     def _browse(self):
         start = self.path.text() or str(Path.home() / "Desktop")
-        p, _ = QFileDialog.getOpenFileName(self, "Excel dosyası seçin", start, "Excel (*.xlsx *.xlsm *.xls)")
+        p, _ = QFileDialog.getOpenFileName(self, "Excel dosyası seçin", start, "Excel (*.xlsx *.xlsm *.xlsb *.xls)")
         if p:
             self.path.setText(p)
             if not self.name.text().strip():

@@ -22,7 +22,7 @@ REF_COLS = ["Sabit Veri", "Anahtar", "Sayfa", "Satır", "Son Kayıt", "Durum", "
 
 def import_dialog(parent, ctx) -> int | None:
     paths, _ = QFileDialog.getOpenFileNames(parent, "Ham data yükle", "",
-                                            "Veri dosyaları (*.xlsx *.xlsm *.xls *.csv);;Tümü (*)")
+                                            "Veri dosyaları (*.xlsx *.xlsm *.xlsb *.xls *.csv);;Tümü (*)")
     last = None
     for p in paths:
         sheets = utils.sheet_names(p)

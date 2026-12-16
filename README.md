@@ -28,13 +28,16 @@ RaporYonetimi\
 - **Genel Bakış:** toplam rapor, ham veri setleri, arşiv ve bekleyen onay kartları; son raporlar; 8 haftalık akış grafiği.
 - **Raporlar (Günlük / Haftalık / Aylık):** tarih gezintisi, durum ve kategori filtresi, “Hızlı Çalıştır” betik düğmeleri,
   rapor listesi (aç, Excel/PDF dışa aktar, arşivle, düzenle, sil; sağ tık menüsünden durum değiştirme).
-- **Ham Data:** Excel (.xlsx/.xls) ve CSV yükleme (çok sayfalı dosyada sayfa seçimi), arama ve sıralamalı önizleme,
+- **Ham Data:** Excel (.xlsx/.xlsm/.xlsb/.xls) ve CSV yükleme (çok sayfalı dosyada sayfa seçimi), arama ve sıralamalı önizleme,
   tek tıkla rapor üretme, Excel/PDF dışa aktarma.
 - **Arşiv:** dönem ve yıla göre filtre, geri alma.
 - **Analiz ve Grafikler:** rapor istatistikleri veya herhangi bir veri seti üzerinde sütun/çizgi/pasta grafik,
   toplam/ortalama/adet; grafiği PNG, sonucu Excel/PDF olarak kaydetme.
 - **Ayarlar:** profil, kategoriler, veri klasörü, Python yolu, betik listesi, check-list görevleri.
 - **Sağ panel:** canlı tarih/saat, her gün sıfırlanan check-list (sağ tıkla düzenle/sil), otomatik kaydedilen not.
+
+**Güncelleme:** üst çubuktaki yenile simgesi GitHub'daki yeni sürümleri denetler, tek tıkla indirir (gerekirse paketleri de kurar)
+ve uygulamayı yeniden başlatır. Açılışta da arka planda denetlenir; yeni sürüm varsa simgede mavi nokta görünür.
 
 Kısayollar: `Ctrl+N` yeni rapor, `Ctrl+F` arama, `Ctrl+E` görünen listeyi dışa aktar.
 

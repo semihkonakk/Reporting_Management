@@ -9,7 +9,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
                                QMessageBox, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
-from . import theme, utils
+from . import theme, updater, utils
 from .db import STATUSES
 from .dialogs import NewReportDialog, ask_export_path
 from .icons import icon, pixmap
@@ -78,6 +78,9 @@ class MainWindow(QMainWindow):
         self.current_key = "overview"
         self.go("overview")
         self.refresh_all()
+        self._update_info = None
+        if updater.repo_dir() and updater.git_exe():
+            QTimer.singleShot(4000, lambda: updater.run_async(self, "check", self._bg_checked))
 
     # ------------------------------------------------------------------ kenar çubuğu
     def _nav_button(self, text: str, icon_name: str | None, sub=False) -> QPushButton:
@@ -192,6 +195,15 @@ class MainWindow(QMainWindow):
             b.setMinimumHeight(36)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             h.addWidget(b)
+        self.upd = QToolButton(); self.upd.setObjectName("bell")
+        self.upd.setIcon(icon("refresh", theme.TEXT, 18)); self.upd.setIconSize(QSize(18, 18))
+        self.upd.setToolTip("Güncellemeleri denetle")
+        self.upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.upd.clicked.connect(self.check_updates)
+        self.upd_dot = QLabel(self.upd); self.upd_dot.setFixedSize(8, 8); self.upd_dot.move(21, 5)
+        self.upd_dot.setStyleSheet(f"background:{theme.PRIMARY}; border-radius:4px; border:1px solid white;")
+        self.upd_dot.hide()
+        h.addWidget(self.upd)
         self.bell = QToolButton(); self.bell.setObjectName("bell")
         self.bell.setIcon(icon("bell", theme.TEXT, 19)); self.bell.setIconSize(QSize(19, 19))
         self.bell.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -278,6 +290,18 @@ class MainWindow(QMainWindow):
         self.right.refresh()
         cur = self.stack.currentWidget()
         cur.refresh()  # diğer sayfalar açıldıklarında yenilenir
+
+    def _bg_checked(self, info: dict):
+        if info.get("count"):
+            self._update_info = info
+            self.upd_dot.show()
+            self.upd.setToolTip(f"{info['count']} yeni güncelleme var. Tıklayın.")
+
+    def check_updates(self):
+        updater.UpdateDialog(self, self._update_info).exec()
+        self._update_info = None
+        self.upd_dot.hide()
+        self.upd.setToolTip("Güncellemeleri denetle")
 
     def closeEvent(self, e):
         self.db.set("note", self.right.note.toPlainText())

@@ -52,7 +52,7 @@ def fmt_size(b: int | None) -> str:
 
 def file_kind(path: str | None) -> str:
     ext = Path(path or "").suffix.lower()
-    return {".xlsx": "Excel", ".xlsm": "Excel", ".xls": "Excel", ".csv": "CSV",
+    return {".xlsx": "Excel", ".xlsm": "Excel", ".xlsb": "Excel", ".xls": "Excel", ".csv": "CSV",
             ".pdf": "PDF", ".docx": "Word", ".doc": "Word"}.get(ext, ext.strip(".").upper() or "-")
 
 
@@ -91,11 +91,15 @@ def copy_into(src: str, folder: Path, new_stem: str | None = None) -> Path:
 
 
 # ---------------------------------------------------------------------- okuma
+def excel_engine(path: str) -> str | None:
+    return "pyxlsb" if Path(path).suffix.lower() == ".xlsb" else None
+
+
 def sheet_names(path: str) -> list[str]:
     if Path(path).suffix.lower() == ".csv":
         return []
     try:
-        return list(pd.ExcelFile(path).sheet_names)
+        return list(pd.ExcelFile(path, engine=excel_engine(path)).sheet_names)
     except Exception:
         return []
 
@@ -111,7 +115,7 @@ def read_table(path: str, sheet: str | None = None, nrows: int | None = None, he
         raise ValueError("CSV dosyası okunamadı")
     if ext == ".pdf":
         raise ValueError("PDF dosyaları tablo olarak açılamaz")
-    return pd.read_excel(path, sheet_name=sheet or 0, nrows=nrows, header=header)
+    return pd.read_excel(path, sheet_name=sheet or 0, nrows=nrows, header=header, engine=excel_engine(path))
 
 
 # ---------------------------------------------------------------------- Excel
