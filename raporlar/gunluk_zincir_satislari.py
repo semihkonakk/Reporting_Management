@@ -15,8 +15,8 @@ RAPOR_DONEMI = "gunluk"
 RAPOR_KATEGORISI = "Satış"
 RAPOR_ACIKLAMASI = "MediaMarkt, Teknosa ve Vatan satış ve stoklarını tek dosyada birleştirir."
 RAPOR_GIRDILERI = [
-    {"ad": "mm_except", "etiket": "MediaMarkt · Samsung except (TWS, Tablet, Saat)", "desen": "Samsung_except_*.xlsx"},
-    {"ad": "mm_telefon", "etiket": "MediaMarkt · Samsung Daily (Telefon)", "desen": "Samsung_Daily_*.xlsx"},
+    {"ad": "mm_except", "etiket": "MediaMarkt · Samsung except (TWS, Tablet, Saat)", "desen": "Samsung_except_*.xlsx", "baslik_satiri": 2},
+    {"ad": "mm_telefon", "etiket": "MediaMarkt · Samsung Daily (Telefon)", "desen": "Samsung_Daily_*.xlsx", "baslik_satiri": 2},
     {"ad": "teknosa", "etiket": "Teknosa satış ve stok", "desen": "Teknosa*.xls*"},
     {"ad": "vatan_satis", "etiket": "Vatan satış", "desen": "Vatan [0-9]*.xls*"},
     {"ad": "vatan_stok", "etiket": "Vatan stok", "desen": "Vatan Stok*.xls*"},
