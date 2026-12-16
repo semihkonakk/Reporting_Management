@@ -1,0 +1,146 @@
+"""Rapor, ham data ve betik işlemleri (arayüzden bağımsız)."""
+from __future__ import annotations
+
+import datetime as dt
+import shutil
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from . import utils
+from .db import Database
+from .paths import data_dir
+
+
+# ---------------------------------------------------------------------- ham data
+def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None) -> int:
+    df = utils.read_table(src, sheet)
+    dst = utils.copy_into(src, data_dir() / "ham_data",
+                          f"{dt.date.today():%Y%m%d}_{utils.slug(Path(src).stem)}")
+    return db.add_dataset(
+        name=name or (Path(src).stem + (f" · {sheet}" if sheet else "")),
+        file_path=str(dst), original_path=src, sheet=sheet,
+        rows=len(df), cols=len(df.columns), size_bytes=dst.stat().st_size)
+
+
+def load_dataset(db: Database, did: int) -> pd.DataFrame:
+    d = db.dataset(did)
+    return utils.read_table(d["file_path"], d["sheet"])
+
+
+# ---------------------------------------------------------------------- raporlar
+def report_folder(period: str) -> Path:
+    p = data_dir() / "raporlar" / period
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def summary_frame(df: pd.DataFrame) -> pd.DataFrame:
+    num = df.select_dtypes("number")
+    if num.empty:
+        return pd.DataFrame({"Bilgi": ["Satır sayısı", "Sütun sayısı"], "Değer": [len(df), len(df.columns)]})
+    s = pd.DataFrame({
+        "Sütun": num.columns,
+        "Toplam": num.sum().values,
+        "Ortalama": num.mean().round(2).values,
+        "En Küçük": num.min().values,
+        "En Büyük": num.max().values,
+        "Dolu Hücre": num.count().values,
+    })
+    return s
+
+
+def report_from_dataset(db: Database, did: int, name: str, period: str, category: str,
+                        status: str, author: str, report_date: dt.date) -> int:
+    df = load_dataset(db, did)
+    out = utils.unique_path(report_folder(period) / f"{report_date:%Y%m%d}_{utils.slug(name)}.xlsx")
+    utils.export_excel({"Özet": summary_frame(df), "Veri": df}, str(out), name)
+    return db.add_report(name=name, category=category, period=period, author=author,
+                         report_date=report_date.isoformat(), file_path=str(out), file_type="Excel",
+                         size_bytes=out.stat().st_size, status=status, dataset_id=did)
+
+
+def report_from_file(db: Database, src: str, name: str, period: str, category: str,
+                     status: str, author: str, report_date: dt.date, script_id: int | None = None,
+                     dataset_id: int | None = None, move: bool = False) -> int:
+    folder = report_folder(period)
+    stem = f"{report_date:%Y%m%d}_{utils.slug(name)}"
+    if move:
+        dst = utils.unique_path(folder / f"{stem}{Path(src).suffix}")
+        shutil.move(src, dst)
+    else:
+        dst = utils.copy_into(src, folder, stem)
+    return db.add_report(name=name, category=category, period=period, author=author,
+                         report_date=report_date.isoformat(), file_path=str(dst),
+                         file_type=utils.file_kind(str(dst)), size_bytes=dst.stat().st_size,
+                         status=status, script_id=script_id, dataset_id=dataset_id)
+
+
+def archive_report(db: Database, rid: int) -> None:
+    r = db.report(rid)
+    new_path = r["file_path"]
+    if r["file_path"] and Path(r["file_path"]).exists():
+        year = (r["report_date"] or dt.date.today().isoformat())[:4]
+        folder = data_dir() / "arsiv" / r["period"] / year
+        folder.mkdir(parents=True, exist_ok=True)
+        dst = utils.unique_path(folder / Path(r["file_path"]).name)
+        shutil.move(r["file_path"], dst)
+        new_path = str(dst)
+    db.update_report(rid, archived=1, archived_at=dt.datetime.now().isoformat(sep=" ", timespec="seconds"),
+                     file_path=new_path)
+
+
+def restore_report(db: Database, rid: int) -> None:
+    r = db.report(rid)
+    new_path = r["file_path"]
+    if r["file_path"] and Path(r["file_path"]).exists():
+        dst = utils.unique_path(report_folder(r["period"]) / Path(r["file_path"]).name)
+        shutil.move(r["file_path"], dst)
+        new_path = str(dst)
+    db.update_report(rid, archived=0, archived_at=None, file_path=new_path)
+
+
+def delete_report(db: Database, rid: int, delete_file: bool) -> None:
+    r = db.report(rid)
+    if delete_file and r["file_path"]:
+        try:
+            Path(r["file_path"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+    db.delete_report(rid)
+
+
+def export_report_file(db: Database, rid: int, dst: str) -> None:
+    r = db.report(rid)
+    src = r["file_path"]
+    if not src or not Path(src).exists():
+        raise FileNotFoundError("Rapor dosyası bulunamadı.")
+    if dst.lower().endswith(".pdf"):
+        utils.file_to_pdf(src, dst, r["name"])
+    elif Path(src).suffix.lower() in (".xlsx", ".xlsm", ".xls", ".csv"):
+        if Path(src).suffix.lower() == Path(dst).suffix.lower():
+            shutil.copy2(src, dst)
+        else:
+            names = utils.sheet_names(src) or [None]
+            utils.export_excel({(s or "Rapor"): utils.read_table(src, s) for s in names}, dst, r["name"])
+    else:
+        raise ValueError("Bu dosya türü Excel'e dönüştürülemez.")
+
+
+# ---------------------------------------------------------------------- betikler
+def python_executable(db: Database) -> str:
+    custom = db.get("python_path").strip()
+    if custom:
+        return custom
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+    return shutil.which("python") or shutil.which("py") or "python"
+
+
+def script_command(db: Database, script_path: str, input_path: str | None, output_path: str,
+                   period: str, report_date: dt.date) -> tuple[str, list[str]]:
+    args = [script_path, "--cikti", output_path, "--donem", period, "--tarih", report_date.isoformat()]
+    if input_path:
+        args += ["--girdi", input_path]
+    return python_executable(db), args

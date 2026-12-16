@@ -1,0 +1,72 @@
+# Rapor Yönetimi
+
+Python ile hazırlanan Excel tabanlı raporları tek pencereden oluşturmak, saklamak, arşivlemek ve
+Excel/PDF olarak dışa aktarmak için kişisel Windows masaüstü uygulaması (PySide6).
+
+## Hızlı başlangıç
+
+1. Bilgisayarınızda Python 3.10 veya üstü kurulu olsun (python.org, kurulumda "Add to PATH" işaretli).
+2. Bu klasörde **`calistir.bat`** dosyasına çift tıklayın. İlk açılışta gerekli paketler `.venv` klasörüne kurulur,
+   sonraki açılışlar doğrudan başlar.
+3. Tek dosyalık bir uygulama (.exe) isterseniz **`exe_olustur.bat`** çalıştırın.
+   Çıktı: `dist\RaporYonetimi\RaporYonetimi.exe` (bu klasörü istediğiniz yere taşıyıp kısayol oluşturabilirsiniz).
+
+Veriler varsayılan olarak `Belgeler\RaporYonetimi` altında tutulur (Ayarlar'dan değiştirilebilir):
+
+```
+RaporYonetimi\
+  rapor.db          kayıtlar (SQLite)
+  raporlar\gunluk|haftalik|aylik\   üretilen rapor dosyaları
+  ham_data\         yüklenen Excel/CSV kopyaları
+  arsiv\<dönem>\<yıl>\   arşivlenen raporlar
+  disa_aktarim\     varsayılan dışa aktarma klasörü
+  betikler\         örnek betik kopyası
+```
+
+## Ekranlar
+
+- **Genel Bakış:** toplam rapor, ham veri setleri, arşiv ve bekleyen onay kartları; son raporlar; 8 haftalık akış grafiği.
+- **Raporlar (Günlük / Haftalık / Aylık):** tarih gezintisi, durum ve kategori filtresi, “Hızlı Çalıştır” betik düğmeleri,
+  rapor listesi (aç, Excel/PDF dışa aktar, arşivle, düzenle, sil; sağ tık menüsünden durum değiştirme).
+- **Ham Data:** Excel (.xlsx/.xls) ve CSV yükleme (çok sayfalı dosyada sayfa seçimi), arama ve sıralamalı önizleme,
+  tek tıkla rapor üretme, Excel/PDF dışa aktarma.
+- **Arşiv:** dönem ve yıla göre filtre, geri alma.
+- **Analiz ve Grafikler:** rapor istatistikleri veya herhangi bir veri seti üzerinde sütun/çizgi/pasta grafik,
+  toplam/ortalama/adet; grafiği PNG, sonucu Excel/PDF olarak kaydetme.
+- **Ayarlar:** profil, kategoriler, veri klasörü, Python yolu, betik listesi, check-list görevleri.
+- **Sağ panel:** canlı tarih/saat, her gün sıfırlanan check-list (sağ tıkla düzenle/sil), otomatik kaydedilen not.
+
+Kısayollar: `Ctrl+N` yeni rapor, `Ctrl+F` arama, `Ctrl+E` görünen listeyi dışa aktar.
+
+## Kendi betiklerinizi bağlama
+
+Ayarlar › Python Betikleri › **Betik Ekle** ile `.py` dosyanızı seçin. Uygulama betiği şöyle çalıştırır:
+
+```
+python betiginiz.py --cikti <xlsx yolu> --donem gunluk|haftalik|aylik --tarih YYYY-AA-GG [--girdi <veri dosyası>]
+```
+
+Aynı değerler `RAPOR_CIKTI`, `RAPOR_GIRDI`, `RAPOR_DONEM`, `RAPOR_TARIH` ortam değişkenlerinde de vardır.
+Betiğinizde yapmanız gereken tek değişiklik, sonucu `--cikti` (veya `RAPOR_CIKTI`) yoluna kaydetmektir.
+Çıktı, rapor olarak kaydedilir ve listede görünür. Örnek: `ornek_betikler/ornek_ozet_raporu.py`.
+
+Kaynak koddan çalışırken betikler uygulamanın Python'u ile çalışır. `.exe` sürümünde, betiklerinizin
+paketlerinin (pandas vb.) kurulu olduğu `python.exe` yolunu Ayarlar'da belirtin ve **Test et** ile doğrulayın.
+
+## Proje yapısı
+
+```
+main.py                 giriş noktası
+app/db.py               SQLite veri katmanı
+app/services.py         rapor/ham data/arşiv/betik işlemleri
+app/utils.py            tarih biçimleri, Excel ve PDF dışa aktarma
+app/theme.py            renkler ve stil sayfası
+app/icons.py            çizgi simgeler
+app/widgets.py          kart, rozet, tablo bileşenleri
+app/charts.py           QtCharts grafikleri
+app/dialogs.py          yeni rapor, betik çalıştırma, düzenleme pencereleri
+app/right_panel.py      saat, check-list, not
+app/main_window.py      ana pencere
+app/pages/*.py          ekranlar
+assets/                 Inter yazı tipi (OFL), uygulama simgesi
+```
