@@ -36,6 +36,9 @@ RaporYonetimi\
 - **Ayarlar:** profil, kategoriler, veri klasörü, Python yolu, betik listesi, check-list görevleri.
 - **Sağ panel:** canlı tarih/saat, her gün sıfırlanan check-list (sağ tıkla düzenle/sil), otomatik kaydedilen not.
 
+**Güncelleme:** üst çubuktaki yenile simgesi GitHub'daki yeni sürümleri denetler, tek tıkla indirir (gerekirse paketleri de kurar)
+ve uygulamayı yeniden başlatır. Açılışta da arka planda denetlenir; yeni sürüm varsa simgede mavi nokta görünür.
+
 Kısayollar: `Ctrl+N` yeni rapor, `Ctrl+F` arama, `Ctrl+E` görünen listeyi dışa aktar.
 
 ## Sabit veriler (dashboard, mağaza, ürün bilgileri)
