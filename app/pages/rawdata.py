@@ -1,21 +1,23 @@
 """Ham Data ekranı: Excel/CSV yükleme, önizleme, rapora dönüştürme."""
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 
 import pandas as pd
-from PySide6.QtCore import QSortFilterProxyModel, Qt
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QInputDialog, QMessageBox,
+from PySide6.QtCore import QFileSystemWatcher, QSortFilterProxyModel, Qt, QTimer
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QFileDialog, QInputDialog, QMessageBox,
                                QPushButton, QTableView, QTableWidgetItem)
 
 from .. import services, theme, utils
-from ..dialogs import NewReportDialog, ask_export_path
+from ..dialogs import NewReportDialog, RefDataDialog, ask_export_path
 from ..icons import icon
-from ..widgets import (Card, DataFrameModel, EmptyState, SearchBox, actions_cell, fit_widget_columns,
+from ..widgets import (Badge, Card, DataFrameModel, EmptyState, SearchBox, actions_cell, fit_widget_columns,
                        icon_button, label, make_table, setup_view)
 from .base import Page
 
 COLS = ["Veri Seti", "Satır", "Sütun", "Boyut", "Yüklenme", "İşlemler"]
+REF_COLS = ["Sabit Veri", "Anahtar", "Sayfa", "Satır", "Son Kayıt", "Durum", "İşlemler"]
 
 
 def import_dialog(parent, ctx) -> int | None:
@@ -47,10 +49,41 @@ class RawDataPage(Page):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.current: int | None = None
+        self.current_ref: int | None = None
         self.df = pd.DataFrame()
-        self.header("Ham Data", "Excel ve CSV kaynaklarınızı yükleyin, inceleyin ve rapora dönüştürün")
+        self.header("Ham Data", "Sabit verilerinizi bağlayın, günlük Excel kaynaklarınızı yükleyin ve rapora dönüştürün")
 
-        self.list_card = Card("Veri Setleri")
+        # Sabit veriler (bağlı dosyalar)
+        self.ref_card = Card("Sabit Veriler")
+        refresh_all = QPushButton("Tümünü yenile")
+        refresh_all.setIcon(icon("refresh", "#1E293B", 15))
+        refresh_all.clicked.connect(self._refresh_all_refs)
+        add_ref = QPushButton("Sabit Veri Ekle")
+        add_ref.setObjectName("primary")
+        add_ref.setIcon(icon("plus", "white", 15))
+        add_ref.clicked.connect(self._add_ref)
+        self.ref_card.header.addWidget(refresh_all)
+        self.ref_card.header.addWidget(add_ref)
+        self.ref_card.lay.addWidget(label("Dashboard, mağaza ve ürün bilgileri gibi sürekli kullandığınız dosyalar. "
+                                          "Kopyalanmaz, asıl dosyaya bağlanır; Excel'de kaydettiğiniz değişiklikler "
+                                          "otomatik algılanır.", "sub", wrap=True))
+        self.ref_table = make_table(REF_COLS)
+        self.ref_table.cellClicked.connect(
+            lambda r, _c: self.show_ref(self.ref_table.item(r, 0).data(Qt.ItemDataRole.UserRole)))
+        self.ref_empty = EmptyState("folder", "Henüz sabit veri yok",
+                                    "‘Sabit Veri Ekle’ ile masaüstünüzdeki dashboard, mağaza ve ürün dosyalarını bağlayın.")
+        self.ref_card.lay.addWidget(self.ref_table)
+        self.ref_card.lay.addWidget(self.ref_empty)
+        self.body.addWidget(self.ref_card)
+
+        self.watcher = QFileSystemWatcher(self)
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(1500)  # Excel kaydı bitene kadar bekle
+        self._watch_timer.timeout.connect(self._on_files_changed)
+        self.watcher.fileChanged.connect(lambda _p: self._watch_timer.start())
+
+        self.list_card = Card("Yüklenen Ham Data Setleri")
         up = QPushButton("Ham Data Yükle")
         up.setObjectName("primary")
         up.setIcon(icon("upload", "white", 15))
@@ -66,6 +99,11 @@ class RawDataPage(Page):
 
         self.prev_card = Card("Önizleme")
         self.filter = SearchBox("Satırlarda ara…", 260)
+        self.sheet_combo = QComboBox()
+        self.sheet_combo.setMinimumHeight(36)
+        self.sheet_combo.setMinimumWidth(180)
+        self.sheet_combo.activated.connect(lambda _i: self._show_ref_sheet())
+        self.prev_card.header.addWidget(self.sheet_combo)
         self.prev_card.header.addWidget(self.filter)
         self.info = label("", "muted")
         self.view = QTableView()
@@ -123,10 +161,143 @@ class RawDataPage(Page):
             self.current = None
         self.ctx.changed.emit()
 
+    # ------------------------------------------------------------------ sabit veriler
+    def _add_ref(self):
+        dlg = RefDataDialog(self.db, None, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.current_ref = dlg.rid
+            self.current = None
+            self.ctx.changed.emit()
+
+    def _edit_ref(self, rid):
+        if RefDataDialog(self.db, rid, self).exec() == QDialog.DialogCode.Accepted:
+            self.ctx.changed.emit()
+
+    def _delete_ref(self, rid):
+        r = self.db.refdata(rid)
+        if QMessageBox.question(self, "Sabit veriyi kaldır",
+                                f"“{r['name']}” bağlantısı kaldırılsın mı?\n(Bilgisayarınızdaki dosyaya dokunulmaz.)") \
+                == QMessageBox.StandardButton.Yes:
+            self.db.delete_refdata(rid)
+            if self.current_ref == rid:
+                self.current_ref = None
+            self.ctx.changed.emit()
+
+    def _refresh_ref(self, rid, quiet=False):
+        try:
+            services.refresh_refdata(self.db, rid)
+        except Exception as e:  # noqa
+            if not quiet:
+                QMessageBox.warning(self, "Yenilenemedi", str(e))
+            return
+        if self.current_ref == rid:
+            self.show_ref(rid)
+
+    def _refresh_all_refs(self):
+        for r in self.db.refdatas():
+            self._refresh_ref(r["id"], quiet=True)
+        self.ctx.changed.emit()
+
+    def _on_files_changed(self):
+        # Excel dosyayı kaydederken yeniden yazdığı için izlemeyi tazele
+        changed = False
+        for r in self.db.refdatas():
+            if services.refdata_state(r) == "degisti":
+                self._refresh_ref(r["id"], quiet=True)
+                changed = True
+        self._rewatch()
+        if changed:
+            self.ctx.changed.emit()
+
+    def _rewatch(self):
+        if self.watcher.files():
+            self.watcher.removePaths(self.watcher.files())
+        paths = [r["path"] for r in self.db.refdatas() if Path(r["path"]).exists()]
+        if paths:
+            self.watcher.addPaths(paths)
+
+    def show_ref(self, rid):
+        if rid is None:
+            return
+        r = self.db.refdata(rid)
+        if r is None:
+            return
+        self.current_ref, self.current = rid, None
+        sheets = [s for s in (r["sheets"] or "").split("|") if s]
+        self.sheet_combo.blockSignals(True)
+        self.sheet_combo.clear()
+        for s in sheets:
+            self.sheet_combo.addItem(f"Sayfa: {s}", s)
+        default = r["sheet"] or (sheets[0] if sheets else None)
+        self.sheet_combo.setCurrentIndex(max(self.sheet_combo.findData(default), 0))
+        self.sheet_combo.blockSignals(False)
+        self.sheet_combo.setVisible(len(sheets) > 1)
+        self._show_ref_sheet()
+
+    def _show_ref_sheet(self):
+        r = self.db.refdata(self.current_ref)
+        sheet = self.sheet_combo.currentData()
+        try:
+            self.df = services.load_refdata(self.db, self.current_ref, sheet)
+            self.info.setText(f"Sabit veri · {r['path']} · {len(self.df):,} satır · {len(self.df.columns)} sütun".replace(",", "."))
+        except Exception as e:  # noqa
+            self.df = pd.DataFrame()
+            self.info.setText(f"Dosya okunamadı: {e}")
+        self.model.set_df(self.df)
+        self.view.resizeColumnsToContents()
+        self.prev_card.title_lbl.setText(f"Önizleme: {r['name']}")
+        self.prev_card.setVisible(True)
+
+    def _fill_refs(self):
+        rows = self.db.refdatas(self.search_text or None)
+        t = self.ref_table
+        t.setRowCount(0)
+        for r in rows:
+            state = services.refdata_state(r)
+            if state == "degisti":
+                try:
+                    services.refresh_refdata(self.db, r["id"])
+                    r = self.db.refdata(r["id"])
+                    state = "guncel"
+                except Exception:  # noqa
+                    pass
+            i = t.rowCount()
+            t.insertRow(i)
+            it = QTableWidgetItem(r["name"])
+            it.setData(Qt.ItemDataRole.UserRole, r["id"])
+            it.setToolTip(str(Path(r["path"])) + (f"\n{r['description']}" if r["description"] else ""))
+            t.setItem(i, 0, it)
+            p = Path(r["path"])
+            mt = utils.fmt_dt(dt.datetime.fromtimestamp(p.stat().st_mtime).isoformat(), True) \
+                if p.exists() else "-"
+            nsheets = len([s for s in (r["sheets"] or "").split("|") if s])
+            sheet_txt = r["sheet"] or "(ilk sayfa)"
+            if nsheets > 1:
+                sheet_txt += f"  (+{nsheets - 1})"
+            for c, v in enumerate([r["key"], sheet_txt, f"{r['rows']:,}".replace(",", "."), mt], 1):
+                t.setItem(i, c, QTableWidgetItem(v))
+            badge = {"guncel": ("tamamlandi", "Bağlı"), "yok": ("hata", "Dosya yok")}.get(state, ("incelemede", "Değişti"))
+            t.setCellWidget(i, 5, Badge(*badge))
+            rid = r["id"]
+            b1 = icon_button("eye", "Önizle"); b1.clicked.connect(lambda _=False, x=rid: self.show_ref(x))
+            b2 = icon_button("refresh", "Yeniden oku"); b2.clicked.connect(lambda _=False, x=rid: (self._refresh_ref(x), self.ctx.changed.emit()))
+            b3 = icon_button("sheet", "Excel'de aç", theme.PRIMARY); b3.clicked.connect(lambda _=False, x=str(p): utils.open_path(x))
+            b4 = icon_button("pencil", "Düzenle"); b4.clicked.connect(lambda _=False, x=rid: self._edit_ref(x))
+            b5 = icon_button("trash", "Bağlantıyı kaldır", theme.RED); b5.clicked.connect(lambda _=False, x=rid: self._delete_ref(x))
+            t.setCellWidget(i, 6, actions_cell([b1, b2, b3, b4, b5]))
+        fit_widget_columns(t)
+        t.setMinimumHeight(min(60 + 44 * max(len(rows), 2), 60 + 44 * 8))
+        t.setVisible(bool(rows))
+        self.ref_empty.setVisible(not rows)
+        self._rewatch()
+        return rows
+
+    # ------------------------------------------------------------------ ham data setleri
     def show_dataset(self, did):
         if did is None:
             return
-        self.current = did
+        self.current, self.current_ref = did, None
+        self.sheet_combo.setVisible(False)
         d = self.db.dataset(did)
         try:
             self.df = services.load_dataset(self.db, did)
@@ -140,6 +311,7 @@ class RawDataPage(Page):
         self.prev_card.title_lbl.setText(f"Önizleme: {d['name']}")
 
     def refresh(self):
+        refs = self._fill_refs()
         rows = self.db.datasets(self.search_text or None)
         self.table.setRowCount(0)
         for r in rows:
@@ -163,19 +335,26 @@ class RawDataPage(Page):
         self.table.setMinimumHeight(min(60 + 44 * max(len(rows), 2), 60 + 44 * 8))
         self.table.setVisible(bool(rows))
         self.empty.setVisible(not rows)
-        self.prev_card.setVisible(bool(rows))
+        self.prev_card.setVisible(bool(rows) or bool(refs))
         ids = [r["id"] for r in rows]
-        if self.current not in ids:
-            self.current = None
-            if ids:
-                self.show_dataset(ids[0])
-        elif self.df.empty:
-            self.show_dataset(self.current)
+        ref_ids = [r["id"] for r in refs]
+        if self.current_ref in ref_ids:
+            if self.df.empty:
+                self.show_ref(self.current_ref)
+        elif self.current in ids:
+            if self.df.empty:
+                self.show_dataset(self.current)
+        elif ref_ids:
+            self.show_ref(ref_ids[0])
+        elif ids:
+            self.show_dataset(ids[0])
+        else:
+            self.current = self.current_ref = None
 
     def export_frame(self):
-        if self.current is None:
+        if self.current is None and self.current_ref is None:
             return None
-        d = self.db.dataset(self.current)
+        d = self.db.dataset(self.current) if self.current is not None else self.db.refdata(self.current_ref)
         # Görünen (filtrelenmiş) satırlar
         idx = [self.proxy.mapToSource(self.proxy.index(r, 0)).row() for r in range(self.proxy.rowCount())]
         return self.df.iloc[idx] if len(idx) != len(self.df) else self.df, d["name"]

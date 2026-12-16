@@ -2,18 +2,19 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QProcess, QProcessEnvironment, Qt
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
+                               QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 from . import services, theme, utils
 from .db import PERIODS, STATUSES, Database
-from .paths import data_dir
+from .paths import data_dir, resource_dir
 
 
 def ask_export_path(parent, default_name: str, allow_excel=True) -> str | None:
@@ -274,6 +275,12 @@ class ScriptRunDialog(QDialog):
         env.insert("RAPOR_GIRDI", input_path or "")
         env.insert("RAPOR_DONEM", period)
         env.insert("RAPOR_TARIH", rdate.isoformat())
+        env.insert("RAPOR_SABIT_JSON", str(services.write_refdata_manifest(db)))
+        for r in db.refdatas():
+            env.insert(f"RAPOR_SABIT_{r['key'].upper()}", r["path"])
+        lib = str(resource_dir() / "betik_kutuphanesi")
+        old = env.value("PYTHONPATH", "")
+        env.insert("PYTHONPATH", lib + (os.pathsep + old if old else ""))
         self.proc.setProcessEnvironment(env)
         self.proc.setWorkingDirectory(str(Path(self.script["path"]).parent))
         self.proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
@@ -435,4 +442,96 @@ class ScriptEditDialog(QDialog):
             self.db.update_script(self.sid, **kw)
         else:
             self.db.add_script(**kw)
+        self.accept()
+
+
+class RefDataDialog(QDialog):
+    """Sabit veri (bağlı Excel dosyası) ekleme / düzenleme."""
+
+    def __init__(self, db: Database, rid: int | None = None, parent=None):
+        super().__init__(parent)
+        self.db, self.rid = db, rid
+        r = db.refdata(rid) if rid else None
+        self.setWindowTitle("Sabit Veriyi Düzenle" if r else "Sabit Veri Ekle")
+        self.setMinimumWidth(540)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        t = QLabel(self.windowTitle()); t.setObjectName("h2"); lay.addWidget(t)
+        info = QLabel("Dosyanın kopyası alınmaz; bilgisayarınızdaki asıl dosyaya bağlanılır. "
+                      "Excel'de güncellediğinizde uygulama ve betikler yeni hâlini kullanır.")
+        info.setObjectName("muted"); info.setWordWrap(True)
+        lay.addWidget(info)
+        form = QFormLayout(); form.setSpacing(10)
+        prow = QHBoxLayout()
+        self.path = QLineEdit(r["path"] if r else ""); self.path.setReadOnly(True)
+        b = QPushButton("Gözat…"); b.clicked.connect(self._browse)
+        prow.addWidget(self.path); prow.addWidget(b)
+        self.name = QLineEdit(r["name"] if r else "")
+        self.name.setPlaceholderText("Örn. Mağaza Bilgileri")
+        self.key = QLineEdit(r["key"] if r else "")
+        self.key.setPlaceholderText("Örn. magazalar")
+        self._key_edited = bool(r)
+        self.key.textEdited.connect(lambda _: setattr(self, "_key_edited", True))
+        self.name.textChanged.connect(self._auto_key)
+        self.sheet = QComboBox()
+        self.header = QSpinBox(); self.header.setRange(1, 50); self.header.setValue(r["header_row"] if r else 1)
+        self.header.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.desc = QLineEdit(r["description"] if r else "")
+        form.addRow("Excel dosyası", prow)
+        form.addRow("Ad", self.name)
+        form.addRow("Anahtar (betikler için)", self.key)
+        form.addRow("Varsayılan sayfa", self.sheet)
+        form.addRow("Başlık satırı", self.header)
+        form.addRow("Açıklama", self.desc)
+        lay.addLayout(form)
+        hint = QLabel("Betikte kullanım:  <code>sabit_veri(\"anahtar\")</code>  veya başka bir sayfa için "
+                      "<code>sabit_veri(\"anahtar\", sayfa=\"Sayfa Adı\")</code>")
+        hint.setObjectName("muted"); hint.setWordWrap(True); hint.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(hint)
+        lay.addLayout(_dialog_buttons(self, "Kaydet"))
+        self.ok_button.clicked.connect(self._save)
+        if r:
+            self._load_sheets(r["path"], r["sheet"])
+
+    def _auto_key(self, text):
+        if not self._key_edited:
+            self.key.setText(services.refdata_key(text))
+
+    def _load_sheets(self, path, current=None):
+        self.sheet.clear()
+        self.sheet.addItem("(İlk sayfa)", None)
+        for s in utils.sheet_names(path):
+            self.sheet.addItem(s, s)
+        i = self.sheet.findData(current)
+        self.sheet.setCurrentIndex(max(i, 0))
+
+    def _browse(self):
+        start = self.path.text() or str(Path.home() / "Desktop")
+        p, _ = QFileDialog.getOpenFileName(self, "Excel dosyası seçin", start, "Excel (*.xlsx *.xlsm *.xls)")
+        if p:
+            self.path.setText(p)
+            if not self.name.text().strip():
+                self.name.setText(Path(p).stem.replace("_", " "))
+            self._load_sheets(p)
+
+    def _save(self):
+        path, name = self.path.text(), self.name.text().strip()
+        key = services.refdata_key(self.key.text() or name)
+        if not Path(path).is_file() or not name:
+            QMessageBox.warning(self, "Eksik bilgi", "Bir Excel dosyası seçin ve ad girin.")
+            return
+        try:
+            if self.rid:
+                other = self.db.refdata_by_key(key)
+                if other and other["id"] != self.rid:
+                    raise ValueError(f"“{key}” anahtarı zaten kullanılıyor.")
+                self.db.update_refdata(self.rid, path=path, name=name, key=key, sheet=self.sheet.currentData(),
+                                       header_row=self.header.value(), description=self.desc.text())
+                services.refresh_refdata(self.db, self.rid)
+            else:
+                self.rid = services.add_refdata(self.db, path, name, key, self.sheet.currentData(),
+                                                self.header.value(), self.desc.text())
+        except Exception as e:  # noqa
+            QMessageBox.critical(self, "Kaydedilemedi", str(e))
+            return
         self.accept()
