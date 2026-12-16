@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QGridLayout, Q
 
 from .. import services, theme, utils
 from ..db import PERIODS
-from ..dialogs import ScriptEditDialog, ScriptRunDialog
+from ..dialogs import InputsDialog, ScriptEditDialog, ScriptRunDialog
+from ..script_meta import inputs_of
 from ..icons import icon
 from ..paths import data_dir, resource_dir, set_data_dir
 from ..widgets import Card, actions_cell, fit_widget_columns, icon_button, label, make_table
@@ -151,6 +152,13 @@ class SettingsPage(Page):
     def _test_script(self, sid):
         s = self.db.script(sid)
         inp = None
+        ins = inputs_of(s["path"])
+        if ins:
+            pick = InputsDialog(self.db, ins, self)
+            if pick.exec() != QDialog.DialogCode.Accepted:
+                return
+            ScriptRunDialog(self.db, sid, None, None, self, named_inputs=pick.result_paths).exec()
+            return
         if s["needs_input"]:
             inp, _ = QFileDialog.getOpenFileName(self, "Test için girdi dosyası (isteğe bağlı)", "",
                                                  "Veri (*.xlsx *.xlsm *.xlsb *.xls *.csv)")

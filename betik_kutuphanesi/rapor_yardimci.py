@@ -56,12 +56,15 @@ def sabit_veri(anahtar: str, sayfa: str | int | None = None, **kwargs) -> pd.Dat
     return pd.read_excel(v["yol"], sheet_name=sayfa if sayfa is not None else (v.get("sayfa") or 0), **kwargs)
 
 
-def girdi_yolu() -> str | None:
+def girdi_yolu(ad: str | None = None) -> str | None:
+    """ad verilirse betikte RAPOR_GIRDILERI ile tanımlanan adlandırılmış girdinin yolu."""
+    if ad:
+        return _arg(f"girdi-{ad}") or os.environ.get(f"RAPOR_GIRDI_{ad.upper()}") or None
     return _arg("girdi") or os.environ.get("RAPOR_GIRDI") or None
 
 
-def girdi(**kwargs) -> pd.DataFrame | None:
-    p = girdi_yolu()
+def girdi(ad: str | None = None, **kwargs) -> pd.DataFrame | None:
+    p = girdi_yolu(ad)
     if not p:
         return None
     if p.lower().endswith(".csv"):

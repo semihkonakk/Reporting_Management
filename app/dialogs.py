@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDateEdit, QD
 from . import services, theme, utils
 from .db import PERIODS, STATUSES, Database
 from .paths import data_dir, resource_dir
+from .script_meta import find_latest, inputs_of
 
 
 def ask_export_path(parent, default_name: str, allow_excel=True) -> str | None:
@@ -117,6 +118,10 @@ class NewReportDialog(QDialog):
         self.script_input.activated.connect(self._pick_script_input)
         f0.addRow("Betik", self.script)
         f0.addRow("Girdi", self.script_input)
+        self.f0 = f0
+        self.inputs_hint = QLabel("")
+        self.inputs_hint.setObjectName("muted"); self.inputs_hint.setWordWrap(True)
+        f0.addRow("", self.inputs_hint)
         hint = QLabel("Betik listesi Ayarlar › Python Betikleri bölümünden yönetilir.")
         hint.setObjectName("muted")
         f0.addRow("", hint)
@@ -166,6 +171,11 @@ class NewReportDialog(QDialog):
         if sid is None:
             return
         s = self.db.script(sid)
+        ins = inputs_of(s["path"])
+        self.f0.setRowVisible(self.script_input, not ins)
+        self.inputs_hint.setVisible(bool(ins))
+        self.inputs_hint.setText(f"Bu betik {len(ins)} girdi dosyası kullanır; bir sonraki adımda dosyalar "
+                                 f"otomatik bulunup onayınıza sunulur." if ins else "")
         if not self.name.text().strip():
             self.name.setText(s["name"])
         i = self.period.findData(s["period"])
@@ -219,8 +229,15 @@ class NewReportDialog(QDialog):
                     inp_path = None
                 else:
                     inp_path = self.db.dataset(inp)["file_path"]
+                named = None
+                ins = inputs_of(self.db.script(sid)["path"])
+                if ins:
+                    pick = InputsDialog(self.db, ins, self)
+                    if pick.exec() != QDialog.DialogCode.Accepted:
+                        return
+                    named, inp_path, inp = pick.result_paths, None, None
                 run = ScriptRunDialog(self.db, sid, inp_path, kw, self,
-                                      dataset_id=inp if isinstance(inp, int) else None)
+                                      dataset_id=inp if isinstance(inp, int) else None, named_inputs=named)
                 if run.exec() != QDialog.DialogCode.Accepted:
                     return
                 self.created_id = run.created_id
@@ -234,7 +251,7 @@ class ScriptRunDialog(QDialog):
     """Betiği QProcess ile çalıştırır, çıktıyı canlı gösterir, başarılıysa raporu kaydeder."""
 
     def __init__(self, db: Database, script_id: int, input_path: str | None, report_kw: dict | None,
-                 parent=None, dataset_id=None):
+                 parent=None, dataset_id=None, named_inputs: dict | None = None):
         super().__init__(parent)
         self.db = db
         self.script = db.script(script_id)
@@ -266,7 +283,8 @@ class ScriptRunDialog(QDialog):
         rdate = (report_kw or {}).get("report_date", dt.date.today())
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="rapor_"))
         self.output = str(self.tmp_dir / f"{utils.slug(self.script['name'])}.xlsx")
-        prog, args = services.script_command(db, self.script["path"], input_path, self.output, period, rdate)
+        prog, args = services.script_command(db, self.script["path"], input_path, self.output, period, rdate,
+                                             named_inputs)
 
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
@@ -276,6 +294,8 @@ class ScriptRunDialog(QDialog):
         env.insert("RAPOR_DONEM", period)
         env.insert("RAPOR_TARIH", rdate.isoformat())
         env.insert("RAPOR_SABIT_JSON", str(services.write_refdata_manifest(db)))
+        for k, v in (named_inputs or {}).items():
+            env.insert(f"RAPOR_GIRDI_{k.upper()}", v)
         for r in db.refdatas():
             env.insert(f"RAPOR_SABIT_{r['key'].upper()}", r["path"])
         lib = str(resource_dir() / "betik_kutuphanesi")
@@ -534,4 +554,90 @@ class RefDataDialog(QDialog):
         except Exception as e:  # noqa
             QMessageBox.critical(self, "Kaydedilemedi", str(e))
             return
+        self.accept()
+
+
+class InputsDialog(QDialog):
+    """Betiğin RAPOR_GIRDILERI listesindeki dosyaları klasörde bulur ve onaya sunar."""
+
+    def __init__(self, db: Database, inputs: list[dict], parent=None):
+        super().__init__(parent)
+        self.db, self.inputs = db, inputs
+        self.result_paths: dict[str, str] = {}
+        self.setWindowTitle("Girdi Dosyaları")
+        self.setMinimumWidth(760)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(10)
+        t = QLabel("Girdi Dosyaları"); t.setObjectName("h2"); lay.addWidget(t)
+        sub = QLabel("Dosyalar arama klasöründe adlarına göre bulundu; her biri için en yeni dosya seçildi. "
+                     "Kontrol edip gerekirse değiştirin.")
+        sub.setObjectName("muted"); sub.setWordWrap(True)
+        lay.addWidget(sub)
+        frow = QHBoxLayout()
+        self.folder = QLineEdit(db.get("girdi_klasoru") or str(Path.home() / "Desktop"))
+        self.folder.setReadOnly(True)
+        fb = QPushButton("Klasör…"); fb.clicked.connect(self._pick_folder)
+        frow.addWidget(QLabel("Arama klasörü")); frow.addWidget(self.folder, 1); frow.addWidget(fb)
+        lay.addLayout(frow)
+        form = QFormLayout(); form.setSpacing(8)
+        self.edits: dict[str, QLineEdit] = {}
+        self.infos: dict[str, QLabel] = {}
+        self.paths: dict[str, str] = {}
+        for i in inputs:
+            row = QHBoxLayout()
+            e = QLineEdit(); e.setReadOnly(True)
+            b = QPushButton("Seç…"); b.setMinimumWidth(72); b.clicked.connect(lambda _=False, x=i: self._pick_file(x))
+            row.addWidget(e, 1); row.addWidget(b)
+            box = QVBoxLayout(); box.setSpacing(2); box.addLayout(row)
+            info = QLabel(""); info.setObjectName("muted"); box.addWidget(info)
+            form.addRow(i.get("etiket") or i["ad"], box)
+            self.edits[i["ad"]], self.infos[i["ad"]] = e, info
+        lay.addLayout(form)
+        lay.addLayout(_dialog_buttons(self, "Çalıştır"))
+        self.ok_button.clicked.connect(self._ok)
+        self._scan()
+
+    def _set(self, ad: str, path: Path | None, auto: bool):
+        e, info = self.edits[ad], self.infos[ad]
+        if path is None:
+            self.paths.pop(ad, None)
+            e.setText("")
+            info.setText("Bulunamadı. ‘Seç…’ ile dosyayı gösterin.")
+            info.setStyleSheet(f"color:{theme.RED};")
+            return
+        self.paths[ad] = str(path)
+        e.setText(path.name)
+        e.setToolTip(str(path))
+        e.setCursorPosition(0)
+        t = dt.datetime.fromtimestamp(path.stat().st_mtime)
+        age = (dt.datetime.now() - t).days
+        info.setText(f"{'Otomatik bulundu' if auto else 'Elle seçildi'} · {t:%d.%m.%Y %H:%M}"
+                     + (f"  ·  {age} gün önce, eski olabilir" if age >= 2 else ""))
+        info.setStyleSheet(f"color:{theme.AMBER if age >= 2 else theme.TEXT_MUTED};")
+
+    def _scan(self):
+        for i in self.inputs:
+            self._set(i["ad"], find_latest(self.folder.text(), i.get("desen", "")), True)
+
+    def _pick_folder(self):
+        p = QFileDialog.getExistingDirectory(self, "Arama klasörü", self.folder.text())
+        if p:
+            self.folder.setText(p)
+            self.db.set("girdi_klasoru", p)
+            self._scan()
+
+    def _pick_file(self, i):
+        start = self.paths.get(i["ad"]) or self.folder.text()
+        p, _ = QFileDialog.getOpenFileName(self, i.get("etiket") or i["ad"], start,
+                                           "Veri (*.xlsx *.xlsm *.xlsb *.xls *.csv);;Tümü (*)")
+        if p:
+            self._set(i["ad"], Path(p), False)
+
+    def _ok(self):
+        missing = [i.get("etiket") or i["ad"] for i in self.inputs if not Path(self.paths.get(i["ad"], "")).is_file()]
+        if missing:
+            QMessageBox.warning(self, "Eksik dosya", "Şu girdiler seçilmedi:\n• " + "\n• ".join(missing))
+            return
+        self.result_paths = dict(self.paths)
         self.accept()

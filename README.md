@@ -75,6 +75,13 @@ Betiğinizde yapmanız gereken tek değişiklik, sonucu `--cikti` (veya `RAPOR_C
 Kaynak koddan çalışırken betikler uygulamanın Python'u ile çalışır. `.exe` sürümünde, betiklerinizin
 paketlerinin (pandas vb.) kurulu olduğu `python.exe` yolunu Ayarlar'da belirtin ve **Test et** ile doğrulayın.
 
+### Çok girdili betikler ve hazır raporlar
+
+Betik dosyasının başına `RAPOR_GIRDILERI` listesi eklenirse uygulama çalıştırmadan önce her girdiyi
+arama klasöründe (varsayılan Masaüstü) dosya adı desenine göre bulur, en yenisini seçer ve onayınıza sunar.
+Betikte `girdi_yolu("ad")` ile okunur. `raporlar/` klasöründeki betikler (`RAPOR_ADI` tanımlı olanlar)
+uygulama açılırken betik listesine kendiliğinden eklenir. Örnek: `raporlar/gunluk_zincir_satislari.py`.
+
 ## Proje yapısı
 
 ```
@@ -92,4 +99,5 @@ app/main_window.py      ana pencere
 app/pages/*.py          ekranlar
 assets/                 Inter yazı tipi (OFL), uygulama simgesi
 betik_kutuphanesi/      betiklerin kullandığı rapor_yardimci modülü
+raporlar/               uygulamayla gelen hazır rapor betikleri
 ```
