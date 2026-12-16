@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app import icons, theme
+from app import icons, services, theme
 from app.db import Database
 from app.main_window import MainWindow
 from app.paths import config_dir, data_dir, resource_dir
@@ -49,6 +49,10 @@ def main() -> int:
 
     sys.excepthook = _excepthook
     db = Database(data_dir() / "rapor.db")
+    try:
+        services.seed_bundled_scripts(db)
+    except Exception:  # noqa
+        pass
     w = MainWindow(db)
     w.show()
     return app.exec()

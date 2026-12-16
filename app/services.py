@@ -195,6 +195,28 @@ def export_report_file(db: Database, rid: int, dst: str) -> None:
 
 
 # ---------------------------------------------------------------------- betikler
+def seed_bundled_scripts(db: Database) -> None:
+    """Uygulamayla gelen hazır rapor betiklerini (raporlar/*.py) betik listesine ekler / günceller."""
+    from .paths import resource_dir
+    from .script_meta import read_meta
+    folder = resource_dir() / "raporlar"
+    if not folder.is_dir():
+        return
+    for f in sorted(folder.glob("*.py")):
+        meta = read_meta(f)
+        if not meta.get("RAPOR_ADI"):
+            continue
+        kw = dict(name=meta["RAPOR_ADI"], path=str(f), description=meta.get("RAPOR_ACIKLAMASI", ""),
+                  period=meta.get("RAPOR_DONEMI", "gunluk"), category=meta.get("RAPOR_KATEGORISI", "Genel"),
+                  needs_input=0)
+        existing = [s for s in db.scripts() if Path(s["path"]).name == f.name and Path(s["path"]).parent.name == "raporlar"]
+        if existing:
+            if existing[0]["path"] != str(f):
+                db.update_script(existing[0]["id"], path=str(f))
+        else:
+            db.add_script(**kw)
+
+
 def python_executable(db: Database) -> str:
     custom = db.get("python_path").strip()
     if custom:
@@ -205,8 +227,10 @@ def python_executable(db: Database) -> str:
 
 
 def script_command(db: Database, script_path: str, input_path: str | None, output_path: str,
-                   period: str, report_date: dt.date) -> tuple[str, list[str]]:
+                   period: str, report_date: dt.date, named_inputs: dict | None = None) -> tuple[str, list[str]]:
     args = [script_path, "--cikti", output_path, "--donem", period, "--tarih", report_date.isoformat()]
     if input_path:
         args += ["--girdi", input_path]
+    for k, v in (named_inputs or {}).items():
+        args += [f"--girdi-{k}", v]
     return python_executable(db), args
