@@ -51,6 +51,7 @@ def main() -> int:
     db = Database(data_dir() / "rapor.db")
     try:
         services.seed_bundled_scripts(db)
+        services.ensure_default_sources(db)
     except Exception:  # noqa
         pass
     w = MainWindow(db)

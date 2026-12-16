@@ -41,6 +41,14 @@ ve uygulamayı yeniden başlatır. Açılışta da arka planda denetlenir; yeni 
 
 Kısayollar: `Ctrl+N` yeni rapor, `Ctrl+F` arama, `Ctrl+E` görünen listeyi dışa aktar.
 
+## Ham data kaynakları
+
+Ham Data › **Kaynak Ekle** ile aynı türden gelen dosyaların grubunu tanımlayın (örn. “Teknosa satış”).
+Dosyaları ekrana **sürükleyip bırakarak** ya da Ham Data Yükle ile yükleyin; her dosya için kaynak seçilir.
+Seçim hatırlanır: benzer adlı dosyalar (tarih ve sayılar dışında aynı ad) sonraki seferlerde otomatik olarak aynı kaynağa önerilir.
+Raporlar girdilerini kaynaklardan alır; bir raporun hangi kaynağı kullanacağı ilk çalıştırmada sorulur ve
+Ham Data › Rapor Hazırlığı kartından değiştirilebilir.
+
 ## Sabit veriler (dashboard, mağaza, ürün bilgileri)
 
 Ham Data › **Sabit Veri Ekle** ile sürekli kullandığınız Excel dosyalarını bağlayın. Dosyanın kopyası alınmaz;
