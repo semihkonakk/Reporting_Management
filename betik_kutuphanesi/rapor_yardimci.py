@@ -5,8 +5,9 @@ Uygulama bu klasörü betiklerin PYTHONPATH'ine ekler, yani betiğinizde doğrud
 yazabilirsiniz.
 
 Örnek:
-    urunler = sabit_veri("urunler")                 # Ayarlarda tanımlı varsayılan sayfa
+    urunler = sabit_veri("urunler")                 # Dosyanın ilk sayfası
     hedef = sabit_veri("dashboard", sayfa="Hedef")  # Aynı dosyanın başka bir sayfası
+    tumu = sabit_veri_tumu("dashboard")             # {sayfa adı: DataFrame}
     df = girdi()                                    # Seçilen ham data (yoksa None)
     sonuc.to_excel(cikti_yolu(), index=False)
 """
@@ -45,15 +46,30 @@ def sabit_veri_yolu(anahtar: str) -> str:
     return v["yol"]
 
 
-def sabit_veri(anahtar: str, sayfa: str | int | None = None, **kwargs) -> pd.DataFrame:
-    """Sabit veriyi DataFrame olarak okur. sayfa=None ise tanımdaki sayfa kullanılır."""
+def sabit_veri(anahtar: str, sayfa: str | int | None = None, _tumu: bool = False, **kwargs) -> pd.DataFrame:
+    """Sabit veriyi DataFrame olarak okur. sayfa=None ise dosyanın ilk sayfası okunur."""
     v = sabit_veriler().get(anahtar)
     if not v:
         raise KeyError(f"'{anahtar}' adında sabit veri tanımlı değil. Tanımlılar: {', '.join(sabit_veriler()) or '-'}")
     kwargs.setdefault("header", max(int(v.get("baslik_satiri") or 1) - 1, 0))
-    if v["yol"].lower().endswith(".xlsb"):
+    if _tumu:
+        return _oku(v["yol"], sheet_name=None, **kwargs)
+    return _oku(v["yol"], sheet_name=sayfa if sayfa is not None else (v.get("sayfa") or 0), **kwargs)
+
+
+def _oku(yol: str, **kwargs):
+    """Dosyayı belleğe alıp kapatarak okur; Excel'de açık dosyayı kilitlemez."""
+    import io
+    if yol.lower().endswith(".xlsb"):
         kwargs.setdefault("engine", "pyxlsb")
-    return pd.read_excel(v["yol"], sheet_name=sayfa if sayfa is not None else (v.get("sayfa") or 0), **kwargs)
+    with open(yol, "rb") as f:
+        buf = io.BytesIO(f.read())
+    return pd.read_excel(buf, **kwargs)
+
+
+def sabit_veri_tumu(anahtar: str, **kwargs) -> dict:
+    """Sabit verinin tüm sayfalarını {sayfa adı: DataFrame} olarak okur."""
+    return sabit_veri(anahtar, sayfa=None, _tumu=True, **kwargs)
 
 
 def girdi_yolu(ad: str | None = None) -> str | None:
@@ -69,9 +85,7 @@ def girdi(ad: str | None = None, **kwargs) -> pd.DataFrame | None:
         return None
     if p.lower().endswith(".csv"):
         return pd.read_csv(p, sep=None, engine="python", **kwargs)
-    if p.lower().endswith(".xlsb"):
-        kwargs.setdefault("engine", "pyxlsb")
-    return pd.read_excel(p, **kwargs)
+    return _oku(p, **kwargs)
 
 
 def cikti_yolu() -> str:

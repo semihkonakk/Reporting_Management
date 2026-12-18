@@ -16,6 +16,7 @@ from . import services, theme, utils
 from .db import PERIODS, STATUSES, Database
 from .paths import data_dir, resource_dir
 from .script_meta import find_latest, inputs_of
+from .widgets import PathEdit
 
 
 def ask_export_path(parent, default_name: str, allow_excel=True) -> str | None:
@@ -429,8 +430,8 @@ class ScriptEditDialog(QDialog):
         form = QFormLayout(); form.setSpacing(10)
         self.name = QLineEdit(s["name"] if s else "")
         prow = QHBoxLayout()
-        self.path = QLineEdit(s["path"] if s else "")
-        b = QPushButton("Gözat…"); b.clicked.connect(self._browse)
+        self.path = PathEdit(s["path"] if s else "")
+        b = QPushButton("Gözat…"); b.setMinimumWidth(92); b.clicked.connect(self._browse)
         prow.addWidget(self.path); prow.addWidget(b)
         self.desc = QLineEdit(s["description"] if s else "")
         self.period = _combo(PERIODS, s["period"] if s else "gunluk")
@@ -457,15 +458,15 @@ class ScriptEditDialog(QDialog):
     def _browse(self):
         p, _ = QFileDialog.getOpenFileName(self, "Python betiği", "", "Python (*.py *.pyw)")
         if p:
-            self.path.setText(p)
+            self.path.set_path(p)
             if not self.name.text().strip():
                 self.name.setText(Path(p).stem.replace("_", " ").title())
 
     def _save(self):
-        if not self.name.text().strip() or not Path(self.path.text()).is_file():
+        if not self.name.text().strip() or not Path(self.path.path()).is_file():
             QMessageBox.warning(self, "Eksik bilgi", "Ad ve geçerli bir .py dosyası gerekli.")
             return
-        kw = dict(name=self.name.text().strip(), path=self.path.text(), description=self.desc.text(),
+        kw = dict(name=self.name.text().strip(), path=self.path.path(), description=self.desc.text(),
                   period=self.period.currentData(), category=self.category.currentText().strip(),
                   needs_input=int(self.needs_input.isChecked()))
         if self.sid:
@@ -483,7 +484,7 @@ class RefDataDialog(QDialog):
         self.db, self.rid = db, rid
         r = db.refdata(rid) if rid else None
         self.setWindowTitle("Sabit Veriyi Düzenle" if r else "Sabit Veri Ekle")
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(640)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         t = QLabel(self.windowTitle()); t.setObjectName("h2"); lay.addWidget(t)
@@ -493,8 +494,8 @@ class RefDataDialog(QDialog):
         lay.addWidget(info)
         form = QFormLayout(); form.setSpacing(10)
         prow = QHBoxLayout()
-        self.path = QLineEdit(r["path"] if r else ""); self.path.setReadOnly(True)
-        b = QPushButton("Gözat…"); b.clicked.connect(self._browse)
+        self.path = PathEdit(r["path"] if r else "")
+        b = QPushButton("Gözat…"); b.setMinimumWidth(92); b.clicked.connect(self._browse)
         prow.addWidget(self.path); prow.addWidget(b)
         self.name = QLineEdit(r["name"] if r else "")
         self.name.setPlaceholderText("Örn. Mağaza Bilgileri")
@@ -503,19 +504,21 @@ class RefDataDialog(QDialog):
         self._key_edited = bool(r)
         self.key.textEdited.connect(lambda _: setattr(self, "_key_edited", True))
         self.name.textChanged.connect(self._auto_key)
-        self.sheet = QComboBox()
+        self.sheet_info = QLabel("Dosya seçildiğinde sayfalar burada görünür.")
+        self.sheet_info.setObjectName("muted"); self.sheet_info.setWordWrap(True)
         self.header = QSpinBox(); self.header.setRange(1, 50); self.header.setValue(r["header_row"] if r else 1)
         self.header.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.desc = QLineEdit(r["description"] if r else "")
         form.addRow("Excel dosyası", prow)
         form.addRow("Ad", self.name)
         form.addRow("Anahtar (betikler için)", self.key)
-        form.addRow("Varsayılan sayfa", self.sheet)
+        form.addRow("Sayfalar", self.sheet_info)
         form.addRow("Başlık satırı", self.header)
         form.addRow("Açıklama", self.desc)
         lay.addLayout(form)
-        hint = QLabel("Betikte kullanım:  <code>sabit_veri(\"anahtar\")</code>  veya başka bir sayfa için "
-                      "<code>sabit_veri(\"anahtar\", sayfa=\"Sayfa Adı\")</code>")
+        hint = QLabel("Dosyanın tüm sayfaları birlikte bağlanır. Betikte bir sayfa için "
+                      "<code>sabit_veri(\"anahtar\", sayfa=\"Sayfa Adı\")</code>, tüm sayfalar için "
+                      "<code>sabit_veri_tumu(\"anahtar\")</code>")
         hint.setObjectName("muted"); hint.setWordWrap(True); hint.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(hint)
         lay.addLayout(_dialog_buttons(self, "Kaydet"))
@@ -528,24 +531,23 @@ class RefDataDialog(QDialog):
             self.key.setText(services.refdata_key(text))
 
     def _load_sheets(self, path, current=None):
-        self.sheet.clear()
-        self.sheet.addItem("(İlk sayfa)", None)
-        for s in utils.sheet_names(path):
-            self.sheet.addItem(s, s)
-        i = self.sheet.findData(current)
-        self.sheet.setCurrentIndex(max(i, 0))
+        names = utils.sheet_names(path)
+        if not names:
+            self.sheet_info.setText("Sayfalar okunamadı.")
+        else:
+            self.sheet_info.setText(f"Tüm dosya alınır ({len(names)} sayfa): " + ", ".join(names))
 
     def _browse(self):
-        start = self.path.text() or str(Path.home() / "Desktop")
+        start = self.path.path() or str(Path.home() / "Desktop")
         p, _ = QFileDialog.getOpenFileName(self, "Excel dosyası seçin", start, "Excel (*.xlsx *.xlsm *.xlsb *.xls)")
         if p:
-            self.path.setText(p)
+            self.path.set_path(p)
             if not self.name.text().strip():
                 self.name.setText(Path(p).stem.replace("_", " "))
             self._load_sheets(p)
 
     def _save(self):
-        path, name = self.path.text(), self.name.text().strip()
+        path, name = self.path.path(), self.name.text().strip()
         key = services.refdata_key(self.key.text() or name)
         if not Path(path).is_file() or not name:
             QMessageBox.warning(self, "Eksik bilgi", "Bir Excel dosyası seçin ve ad girin.")
@@ -555,11 +557,11 @@ class RefDataDialog(QDialog):
                 other = self.db.refdata_by_key(key)
                 if other and other["id"] != self.rid:
                     raise ValueError(f"“{key}” anahtarı zaten kullanılıyor.")
-                self.db.update_refdata(self.rid, path=path, name=name, key=key, sheet=self.sheet.currentData(),
+                self.db.update_refdata(self.rid, path=path, name=name, key=key, sheet=None,
                                        header_row=self.header.value(), description=self.desc.text())
                 services.refresh_refdata(self.db, self.rid)
             else:
-                self.rid = services.add_refdata(self.db, path, name, key, self.sheet.currentData(),
+                self.rid = services.add_refdata(self.db, path, name, key, None,
                                                 self.header.value(), self.desc.text())
         except Exception as e:  # noqa
             QMessageBox.critical(self, "Kaydedilemedi", str(e))
@@ -809,7 +811,7 @@ class SourceMapDialog(QDialog):
         super().__init__(parent)
         self.db, self.rdef = db, rdef
         self.setWindowTitle(rdef["name"])
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(720)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         t = QLabel(f"{rdef['name']} · Kaynak seçimi"); t.setObjectName("h2"); lay.addWidget(t)

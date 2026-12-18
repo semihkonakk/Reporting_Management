@@ -52,6 +52,7 @@ def main() -> int:
     try:
         services.seed_bundled_scripts(db)
         services.ensure_default_sources(db)
+        services.refdata_whole_file_migration(db)
     except Exception:  # noqa
         pass
     w = MainWindow(db)

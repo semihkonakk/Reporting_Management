@@ -22,7 +22,7 @@ from .pages.reports import ReportsPage
 from .pages.settings import SettingsPage
 from .paths import data_dir
 from .right_panel import RightPanel
-from .widgets import SearchBox, label
+from .widgets import SearchBox, Toast, label
 
 
 class NavGroup:
@@ -72,6 +72,8 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self.ctx.changed.connect(self.refresh_all)
         self.ctx.navigate.connect(self.go)
+        self.toast = Toast(root)
+        self.ctx.toast.connect(self.toast.show_message)
         self.search.textChanged.connect(self._search_debounce)
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_report)
         QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self.search.setFocus())
@@ -285,7 +287,7 @@ class MainWindow(QMainWindow):
         utils.open_path(Path(dst).parent)
 
     def refresh_all(self):
-        name = self.db.get("user_name") or "Kullanıcı"
+        name = self.db.get("user_name") or "Semih KONAK"
         self.user_lbl.setText(name)
         self.title_lbl.setText(self.db.get("user_title"))
         self.avatar.setText("".join(w[0] for w in name.split()[:2]).upper())

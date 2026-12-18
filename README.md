@@ -52,17 +52,19 @@ Ham Data › Rapor Hazırlığı kartından değiştirilebilir.
 ## Sabit veriler (dashboard, mağaza, ürün bilgileri)
 
 Ham Data › **Sabit Veri Ekle** ile sürekli kullandığınız Excel dosyalarını bağlayın. Dosyanın kopyası alınmaz;
-uygulama asıl dosyayı okur ve Excel'de kaydettiğiniz değişiklikleri otomatik algılar. Her sabit verinin bir
-**anahtarı** (örn. `magazalar`) ve varsayılan bir sayfası vardır; çok sayfalı dosyalarda önizlemede sayfa seçilebilir.
+uygulama asıl dosyayı okur ve Excel'de kaydettiğiniz değişiklikleri otomatik algılar. Dosya okunurken belleğe
+alınıp hemen kapatılır; uygulama açıkken de Excel'de düzenleyip kaydedebilirsiniz. Her sabit verinin bir
+**anahtarı** (örn. `magazalar`) vardır ve dosyanın **tüm sayfaları** birlikte bağlanır; önizlemede sayfa seçilebilir.
 Sabit veriler Analiz ve Grafikler ekranında da kaynak olarak görünür.
 
 Betiklerinizde dosya yolu yazmadan kullanmak için:
 
 ```python
-from rapor_yardimci import sabit_veri, girdi, cikti_yolu
+from rapor_yardimci import sabit_veri, sabit_veri_tumu, girdi, cikti_yolu
 
-magazalar = sabit_veri("magazalar")
-hedef = sabit_veri("dashboard", sayfa="Hedef")
+magazalar = sabit_veri("magazalar")             # ilk sayfa
+hedef = sabit_veri("dashboard", sayfa="Hedef")  # belirli bir sayfa
+tumu = sabit_veri_tumu("dashboard")             # {sayfa adı: DataFrame}
 ```
 
 Uygulama ayrıca her sabit verinin yolunu `RAPOR_SABIT_<ANAHTAR>` ortam değişkeniyle ve tüm listeyi

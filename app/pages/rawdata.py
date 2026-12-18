@@ -14,13 +14,13 @@ from .. import services, theme, utils
 from ..dialogs import NewReportDialog, RefDataDialog, SourceDialog, UploadDialog, ask_export_path, source_combo
 from ..icons import icon, pixmap
 from ..widgets import (Badge, Card, DataFrameModel, EmptyState, SearchBox, actions_cell, fit_widget_columns,
-                       icon_button, label, make_table, setup_view)
+                       icon_button, label, make_table, set_columns, setup_view)
 from .base import Page
 
 COLS = ["Veri Seti", "Kaynak", "Satır", "Sütun", "Boyut", "Yüklenme", "İşlemler"]
 SRC_COLS = ["Rapor Girdisi", "Kaynak", "Son Dosya", "Durum"]
-SOURCE_COLS = ["Kaynak", "Dosya Adı Kalıbı", "Son Yüklenen Dosya", "Dosya Tarihi", "Dosya", "Durum", "İşlemler"]
-REF_COLS = ["Sabit Veri", "Anahtar", "Sayfa", "Satır", "Son Kayıt", "Durum", "İşlemler"]
+SOURCE_COLS = ["Kaynak", "Dosya Adı Kalıbı", "Son Yüklenen Dosya", "Dosya", "Durum", "İşlemler"]
+REF_COLS = ["Sabit Veri", "Anahtar", "Sayfalar", "Satır", "Son Kayıt", "Durum", "İşlemler"]
 
 
 DATA_EXTS = (".xlsx", ".xlsm", ".xlsb", ".xls", ".csv")
@@ -51,6 +51,7 @@ def import_dialog(parent, ctx, paths: list[str] | None = None) -> int | None:
         QApplication.restoreOverrideCursor()
     if last:
         ctx.changed.emit()
+        ctx.toast.emit("Data yüklendi!")
     return last
 
 
@@ -100,9 +101,8 @@ class RawDataPage(Page):
         self.sources_card.lay.addWidget(label("Aynı türden gelen dosyaları bir kaynakta toplayın (örn. “Teknosa satış”, "
                                               "“Haftalık bayi listesi”). Yüklediğiniz dosyanın kaynağı hatırlanır; "
                                               "raporlar verilerini bu kaynaklardan alır.", "sub", wrap=True))
-        self.sources_table = make_table(SOURCE_COLS, stretch_col=2)
-        self.sources_table.horizontalHeader().setStretchLastSection(False)
-        self.sources_table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sources_table = make_table(SOURCE_COLS)
+        set_columns(self.sources_table, stretch=(0,), fixed={1: 140, 2: 170})
         self.sources_empty = EmptyState("database", "Henüz kaynak yok", "‘Kaynak Ekle’ ile ilk kaynağınızı oluşturun.")
         self.sources_card.lay.addWidget(self.sources_table)
         self.sources_card.lay.addWidget(self.sources_empty)
@@ -252,6 +252,7 @@ class RawDataPage(Page):
             QApplication.restoreOverrideCursor()
         if got:
             self.ctx.changed.emit()
+            self.ctx.toast.emit("Data yüklendi!")
         elif got is not None:
             QMessageBox.information(self, rdef["name"], f"{services.search_folder(self.db)} klasöründe yeni dosya yok; "
                                     "en son dosyalar zaten yüklü.")
@@ -299,15 +300,13 @@ class RawDataPage(Page):
             t.setItem(r, 1, QTableWidgetItem(s["pattern"] or "(öğreniliyor)"))
             if ds:
                 f = QTableWidgetItem(Path(ds["original_path"] or ds["file_path"]).name)
-                f.setToolTip(ds["original_path"] or "")
                 when = dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"] else dt.datetime.fromisoformat(ds["imported_at"])
+                f.setToolTip(f"{ds['original_path'] or ''}\nDosya tarihi: {when:%d.%m.%Y %H:%M}")
                 t.setItem(r, 2, f)
-                t.setItem(r, 3, QTableWidgetItem(when.strftime("%d.%m.%Y %H:%M")))
             else:
                 t.setItem(r, 2, QTableWidgetItem("-"))
-                t.setItem(r, 3, QTableWidgetItem("-"))
-            t.setItem(r, 4, QTableWidgetItem(str(services.source_file_count(self.db, s["id"]))))
-            t.setCellWidget(r, 5, self._status_badge(ds)[0])
+            t.setItem(r, 3, QTableWidgetItem(str(services.source_file_count(self.db, s["id"]))))
+            t.setCellWidget(r, 4, self._status_badge(ds)[0])
             sid = s["id"]
             b1 = icon_button("eye", "Son dosyayı önizle")
             b1.setEnabled(ds is not None)
@@ -315,9 +314,11 @@ class RawDataPage(Page):
                 b1.clicked.connect(lambda _=False, x=ds["id"]: self.show_dataset(x))
             b2 = icon_button("pencil", "Düzenle"); b2.clicked.connect(lambda _=False, x=sid: self._edit_source(x))
             b3 = icon_button("trash", "Kaynağı sil", theme.RED); b3.clicked.connect(lambda _=False, x=sid: self._delete_source(x))
-            t.setCellWidget(r, 6, actions_cell([b1, b2, b3]))
+            t.setCellWidget(r, 5, actions_cell([b1, b2, b3]))
         fit_widget_columns(t)
-        t.setMinimumHeight(min(60 + 44 * max(len(rows), 1), 60 + 44 * 10))
+        h = min(56 + 44 * max(len(rows), 1), 56 + 44 * 10)
+        t.setMinimumHeight(h)
+        t.setMaximumHeight(h)
         t.setVisible(bool(rows))
         self.sources_empty.setVisible(not rows)
 
@@ -345,9 +346,8 @@ class RawDataPage(Page):
             run.clicked.connect(lambda _=False, x=d: self._run(x))
             card.header.addWidget(pull)
             card.header.addWidget(run)
-            t = make_table(SRC_COLS, stretch_col=2)
-            t.horizontalHeader().setStretchLastSection(False)
-            t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            t = make_table(SRC_COLS)
+            set_columns(t, stretch=(0,), fixed={1: 250, 2: 150})
             ready = 0
             for i in d["inputs"]:
                 r = t.rowCount()
@@ -355,6 +355,9 @@ class RawDataPage(Page):
                 t.setItem(r, 0, QTableWidgetItem(i.get("etiket") or i["ad"]))
                 combo = source_combo(self.db, i.get("source_id"), allow_none=False)
                 combo.setMinimumHeight(30)
+                combo.setMinimumContentsLength(12)
+                combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                combo.setToolTip(combo.currentText())
                 combo.currentIndexChanged.connect(lambda _i, x=d, a=i["ad"], c=combo: self._map_input(x, a, c))
                 t.setCellWidget(r, 1, combo)
                 ds = services.latest_for_source(self.db, i["source_id"]) if i.get("source_id") else None
@@ -368,7 +371,8 @@ class RawDataPage(Page):
                 ready += ok
                 t.setCellWidget(r, 3, badge)
             fit_widget_columns(t)
-            t.setColumnWidth(1, 260)
+            t.setColumnWidth(1, 250)
+            t.setColumnWidth(3, t.columnWidth(3) + 16)
             t.setMinimumHeight(60 + 44 * len(d["inputs"]))
             t.setMaximumHeight(60 + 44 * len(d["inputs"]))
             card.lay.addWidget(t)
@@ -383,6 +387,7 @@ class RawDataPage(Page):
             self.current_ref = dlg.rid
             self.current = None
             self.ctx.changed.emit()
+            self.ctx.toast.emit("Data yüklendi!")
 
     def _edit_ref(self, rid):
         if RefDataDialog(self.db, rid, self).exec() == QDialog.DialogCode.Accepted:
@@ -443,7 +448,7 @@ class RawDataPage(Page):
         self.sheet_combo.clear()
         for s in sheets:
             self.sheet_combo.addItem(f"Sayfa: {s}", s)
-        default = r["sheet"] or (sheets[0] if sheets else None)
+        default = sheets[0] if sheets else None
         self.sheet_combo.setCurrentIndex(max(self.sheet_combo.findData(default), 0))
         self.sheet_combo.blockSignals(False)
         self.sheet_combo.setVisible(len(sheets) > 1)
@@ -485,10 +490,8 @@ class RawDataPage(Page):
             p = Path(r["path"])
             mt = utils.fmt_dt(dt.datetime.fromtimestamp(p.stat().st_mtime).isoformat(), True) \
                 if p.exists() else "-"
-            nsheets = len([s for s in (r["sheets"] or "").split("|") if s])
-            sheet_txt = r["sheet"] or "(ilk sayfa)"
-            if nsheets > 1:
-                sheet_txt += f"  (+{nsheets - 1})"
+            sheet_list = [s for s in (r["sheets"] or "").split("|") if s]
+            sheet_txt = f"Tüm dosya · {len(sheet_list)} sayfa" if len(sheet_list) != 1 else sheet_list[0]
             for c, v in enumerate([r["key"], sheet_txt, f"{r['rows']:,}".replace(",", "."), mt], 1):
                 t.setItem(i, c, QTableWidgetItem(v))
             badge = {"guncel": ("tamamlandi", "Bağlı"), "yok": ("hata", "Dosya yok")}.get(state, ("incelemede", "Değişti"))
@@ -501,7 +504,9 @@ class RawDataPage(Page):
             b5 = icon_button("trash", "Bağlantıyı kaldır", theme.RED); b5.clicked.connect(lambda _=False, x=rid: self._delete_ref(x))
             t.setCellWidget(i, 6, actions_cell([b1, b2, b3, b4, b5]))
         fit_widget_columns(t)
-        t.setMinimumHeight(min(60 + 44 * max(len(rows), 2), 60 + 44 * 8))
+        h = min(56 + 44 * max(len(rows), 1), 56 + 44 * 8)
+        t.setMinimumHeight(h)
+        t.setMaximumHeight(h)
         t.setVisible(bool(rows))
         self.ref_empty.setVisible(not rows)
         self._rewatch()
@@ -551,7 +556,7 @@ class RawDataPage(Page):
             b5 = icon_button("trash", "Sil", theme.RED); b5.clicked.connect(lambda _=False, x=did: self._delete(x))
             self.table.setCellWidget(i, len(COLS) - 1, actions_cell([b1, b2, b3, b4, b5]))
         fit_widget_columns(self.table)
-        self.table.setMinimumHeight(min(60 + 44 * max(len(rows), 2), 60 + 44 * 8))
+        self.table.setFixedHeight(min(56 + 44 * max(len(rows), 1), 56 + 44 * 8))
         self.table.setVisible(bool(rows))
         self.empty.setVisible(not rows)
         self.prev_card.setVisible(bool(rows) or bool(refs))
