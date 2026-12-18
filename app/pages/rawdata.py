@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pandas as pd
 from PySide6.QtCore import QFileSystemWatcher, QSortFilterProxyModel, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QMenu,
                                QVBoxLayout, QDialog, QFileDialog, QInputDialog, QMessageBox,
                                QPushButton, QTableView, QTableWidgetItem)
 
-from .. import services, theme, utils
+from .. import busy, services, theme, utils
 from ..dialogs import NewReportDialog, RefDataDialog, SourceDialog, UploadDialog, ask_export_path, source_combo
 from ..icons import icon, pixmap
 from ..widgets import (Badge, Card, DataFrameModel, EmptyState, SearchBox, actions_cell, fit_widget_columns,
@@ -39,16 +39,17 @@ def import_dialog(parent, ctx, paths: list[str] | None = None) -> int | None:
         return None
     last = None
     multi = {p for p, s, _ in dlg.result if s}
+    copies: dict[str, str] = {}  # aynı dosyanın birden çok sayfası tek kopyayı paylaşır
     for p, sheet, sid in dlg.result:
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            busy.run(parent, f"{Path(p).name} okunuyor…", utils.read_table, p, sheet,
+                     header=services.source_header(ctx.db, sid) - 1)
             last = services.import_dataset(ctx.db, p, sheet, Path(p).stem + (f" · {sheet}" if p in multi else ""),
-                                           source_id=sid)
+                                           source_id=sid, copy_path=copies.get(p))
+            copies[p] = ctx.db.dataset(last)["file_path"]
         except Exception as e:  # noqa
-            QApplication.restoreOverrideCursor()
             QMessageBox.critical(parent, "Yüklenemedi", f"{Path(p).name}: {e}")
             continue
-        QApplication.restoreOverrideCursor()
     if last:
         ctx.changed.emit()
         ctx.toast.emit("Data yüklendi!")
@@ -230,26 +231,18 @@ class RawDataPage(Page):
         if QMessageBox.question(self, "Veri setini sil", f"“{d['name']}” ve uygulamadaki kopyası silinsin mi?\n"
                                 "(Orijinal dosyanıza dokunulmaz.)") != QMessageBox.StandardButton.Yes:
             return
-        try:
-            Path(d["file_path"]).unlink(missing_ok=True)
-        except OSError:
-            pass
-        self.db.delete_dataset(did)
+        services.delete_dataset(self.db, did)
         if self.current == did:
             self.current = None
         self.ctx.changed.emit()
 
     # ------------------------------------------------------------------ rapor kaynakları
     def _pull_desktop(self, rdef):
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            got = services.auto_import(self.db, rdef)
+            got = services.auto_import(self.db, rdef, prefetch=lambda p, h: busy.read(self, p, header=h))
         except Exception as e:  # noqa
             got = None
-            QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Ham data alınamadı", str(e))
-        else:
-            QApplication.restoreOverrideCursor()
         if got:
             self.ctx.changed.emit()
             self.ctx.toast.emit("Data yüklendi!")
@@ -280,10 +273,10 @@ class RawDataPage(Page):
         today = dt.date.today()
         if ds is None:
             return Badge("hata", "Dosya yok"), False
-        when = dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"] else dt.datetime.fromisoformat(ds["imported_at"])
-        if when.date() >= today:
-            return Badge("tamamlandi", "Bugün"), True
-        return Badge("incelemede", f"{(today - when.date()).days} gün önce"), False
+        when, from_name = services.data_date(ds)
+        if not services.is_stale(ds, today):
+            return Badge("tamamlandi", "Güncel" if from_name else "Bugün"), True
+        return Badge("incelemede", f"{(today - when).days} gün önce"), False
 
     def _fill_source_table(self):
         t = self.sources_table
@@ -404,6 +397,7 @@ class RawDataPage(Page):
             self.ctx.changed.emit()
 
     def _refresh_ref(self, rid, quiet=False):
+        busy.refdata(self, self.db, rid)
         try:
             services.refresh_refdata(self.db, rid)
         except Exception as e:  # noqa
@@ -457,6 +451,7 @@ class RawDataPage(Page):
     def _show_ref_sheet(self):
         r = self.db.refdata(self.current_ref)
         sheet = self.sheet_combo.currentData()
+        busy.refdata(self, self.db, self.current_ref)
         try:
             self.df = services.load_refdata(self.db, self.current_ref, sheet)
             self.info.setText(f"Sabit veri · {r['path']} · {len(self.df):,} satır · {len(self.df.columns)} sütun".replace(",", "."))
@@ -475,6 +470,7 @@ class RawDataPage(Page):
         for r in rows:
             state = services.refdata_state(r)
             if state == "degisti":
+                busy.refdata(self, self.db, r["id"])
                 try:
                     services.refresh_refdata(self.db, r["id"])
                     r = self.db.refdata(r["id"])
@@ -519,6 +515,7 @@ class RawDataPage(Page):
         self.current, self.current_ref = did, None
         self.sheet_combo.setVisible(False)
         d = self.db.dataset(did)
+        busy.dataset(self, self.db, did)
         try:
             self.df = services.load_dataset(self.db, did)
         except Exception as e:  # noqa

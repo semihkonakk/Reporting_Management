@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -259,6 +260,7 @@ class ScriptRunDialog(QDialog):
         self.kw = report_kw
         self.dataset_id = dataset_id
         self.created_id = None
+        self._cancelled = False
         self.setWindowTitle(f"Betik çalışıyor: {self.script['name']}")
         self.resize(680, 420)
         lay = QVBoxLayout(self)
@@ -308,7 +310,7 @@ class ScriptRunDialog(QDialog):
         self.proc.readyReadStandardOutput.connect(self._read)
         self.proc.finished.connect(self._finished)
         self.proc.errorOccurred.connect(self._error)
-        self.stop_btn.clicked.connect(self.proc.kill)
+        self.stop_btn.clicked.connect(self._stop)
         self.close_btn.clicked.connect(self._close)
         self.log.appendPlainText(f"> {prog} {' '.join(args)}\n")
         self.status.setText("Betik çalışıyor…")
@@ -325,9 +327,37 @@ class ScriptRunDialog(QDialog):
             self.stop_btn.setEnabled(False)
             self.close_btn.setEnabled(True)
 
-    def _finished(self, code, _status):
+    def _running(self) -> bool:
+        return self.proc.state() != QProcess.ProcessState.NotRunning
+
+    def _stop(self):
+        """Betiği durdurur; durdurulan betiğin çıktısı rapor olarak kaydedilmez."""
+        if self._running():
+            self._cancelled = True
+            self.proc.kill()
+            self.proc.waitForFinished(3000)
+
+    def reject(self):
+        # Esc ya da pencere kapatma: betik arka planda sürüp raporu sessizce kaydetmesin.
+        if self._running():
+            if QMessageBox.question(self, "Betik çalışıyor",
+                                    "Betik hâlâ çalışıyor. Durdurup pencereyi kapatmak istiyor musunuz?\n"
+                                    "Durdurulursa rapor kaydedilmez.") != QMessageBox.StandardButton.Yes:
+                return
+            self._stop()
+        super().reject()
+
+    def _cleanup_tmp(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _finished(self, code, status):
         self.stop_btn.setEnabled(False)
         self.close_btn.setEnabled(True)
+        if self._cancelled or status == QProcess.ExitStatus.CrashExit:
+            self.status.setText("Betik durduruldu, rapor kaydedilmedi")
+            self.status.setStyleSheet(f"color:{theme.RED};")
+            self._cleanup_tmp()
+            return
         produced = [p for p in self.tmp_dir.iterdir() if p.is_file()] if self.tmp_dir.exists() else []
         out = Path(self.output) if Path(self.output).exists() else (produced[0] if produced else None)
         if code == 0 and out is not None:
@@ -345,6 +375,7 @@ class ScriptRunDialog(QDialog):
                     self.stop_btn.clicked.disconnect()
                     self.stop_btn.clicked.connect(self._open_report)
                     self.stop_btn.setEnabled(True)
+                    self._cleanup_tmp()
                     return
                 except Exception as e:  # noqa
                     self.log.appendPlainText(f"\nKayıt hatası: {e}")
@@ -373,9 +404,10 @@ class ScriptRunDialog(QDialog):
             self.reject()
 
     def closeEvent(self, e):
-        if self.proc.state() != QProcess.ProcessState.NotRunning:
-            self.proc.kill()
-            self.proc.waitForFinished(2000)
+        if self._running():
+            e.ignore()
+            self.reject()
+            return
         super().closeEvent(e)
 
 

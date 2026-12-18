@@ -21,7 +21,11 @@ RaporYonetimi\
   arsiv\<dönem>\<yıl>\   arşivlenen raporlar
   disa_aktarim\     varsayılan dışa aktarma klasörü
   betikler\         örnek betik kopyası
+  yedek\            rapor.db'nin günlük yedekleri (son 14 gün)
 ```
+
+Ham data kopyaları kaynak başına en yeni 30 dosyayla sınırlıdır (Ayarlar › Kaynak başına sakla; 0 = sınırsız).
+Daha eskilerin yalnızca uygulamadaki kopyaları silinir, orijinal dosyalara dokunulmaz.
 
 ## Ekranlar
 
@@ -48,6 +52,12 @@ Dosyaları ekrana **sürükleyip bırakarak** ya da Ham Data Yükle ile yükleyi
 Seçim hatırlanır: benzer adlı dosyalar (tarih ve sayılar dışında aynı ad) sonraki seferlerde otomatik olarak aynı kaynağa önerilir.
 Raporlar girdilerini kaynaklardan alır; bir raporun hangi kaynağı kullanacağı ilk çalıştırmada sorulur ve
 Ham Data › Rapor Hazırlığı kartından değiştirilebilir.
+
+Ham datanın hangi güne ait olduğu dosya adındaki tarihten (`_20261217`, `17.12.2026`, `17 Aralık`) okunur;
+adında tarih yoksa dosyanın kaydedildiği gün kullanılır. Adı tarihli dosyalar bir önceki günün verisi sayılır.
+
+**Geçmiş gün için rapor:** Günlük Raporlar ekranında tarihi geri alıp Hızlı Çalıştır'a basın. Masaüstünden dosya
+alınmaz; o gün için yüklenmiş ham datalar kullanılır.
 
 ## Sabit veriler (dashboard, mağaza, ürün bilgileri)
 
@@ -92,13 +102,21 @@ arama klasöründe (varsayılan Masaüstü) dosya adı desenine göre bulur, en 
 Betikte `girdi_yolu("ad")` ile okunur. `raporlar/` klasöründeki betikler (`RAPOR_ADI` tanımlı olanlar)
 uygulama açılırken betik listesine kendiliğinden eklenir. Örnek: `raporlar/gunluk_zincir_satislari.py`.
 
+## Testler
+
+```
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest tests
+```
+
 ## Proje yapısı
 
 ```
 main.py                 giriş noktası
 app/db.py               SQLite veri katmanı
 app/services.py         rapor/ham data/arşiv/betik işlemleri
-app/utils.py            tarih biçimleri, Excel ve PDF dışa aktarma
+app/utils.py            tarih biçimleri, Excel ve PDF dışa aktarma, okuma önbelleği
+app/busy.py             büyük dosyaları arka planda okuma
 app/theme.py            renkler ve stil sayfası
 app/icons.py            çizgi simgeler
 app/widgets.py          kart, rozet, tablo bileşenleri

@@ -142,11 +142,11 @@ def fill_report_table(table: QTableWidget, rows, ctx: Ctx, page: QWidget, archiv
                 btns[1].clicked.connect(lambda _=False, x=rid: export_report(page, db, x))
                 if archived:
                     b = icon_button("restore", "Arşivden geri al")
-                    b.clicked.connect(lambda _=False, x=rid: (services.restore_report(db, x), ctx.changed.emit()))
+                    b.clicked.connect(lambda _=False, x=rid: archive_action(page, ctx, x, restore=True))
                     btns.append(b)
                 else:
                     b = icon_button("archive", "Arşivle")
-                    b.clicked.connect(lambda _=False, x=rid: (services.archive_report(db, x), ctx.changed.emit()))
+                    b.clicked.connect(lambda _=False, x=rid: archive_action(page, ctx, x))
                     e = icon_button("pencil", "Düzenle")
                     e.clicked.connect(lambda _=False, x=rid: edit_report(page, ctx, x))
                     btns += [b, e]
@@ -160,6 +160,16 @@ def fill_report_table(table: QTableWidget, rows, ctx: Ctx, page: QWidget, archiv
                 table.setItem(i, c, it)
     fit_widget_columns(table)
     table.setFixedHeight(min(56 + 44 * max(len(rows), 1), 56 + 44 * 12))
+
+
+def archive_action(page, ctx: Ctx, rid: int, restore: bool = False):
+    try:
+        (services.restore_report if restore else services.archive_report)(ctx.db, rid)
+    except services.FileInUseError as e:
+        QMessageBox.warning(page, "Dosya açık", str(e))
+        return
+    ctx.changed.emit()
+    ctx.toast.emit("Arşivden geri alındı" if restore else "Arşivlendi")
 
 
 def edit_report(page, ctx: Ctx, rid: int):
@@ -178,8 +188,12 @@ def delete_report(page, ctx: Ctx, rid: int):
     box.addButton("Vazgeç", QMessageBox.ButtonRole.RejectRole)
     box.exec()
     if box.clickedButton() in (only, with_file):
-        services.delete_report(ctx.db, rid, box.clickedButton() is with_file)
+        ok = services.delete_report(ctx.db, rid, box.clickedButton() is with_file)
         ctx.changed.emit()
+        if not ok:
+            QMessageBox.warning(page, "Dosya silinemedi",
+                                "Kayıt silindi ama dosya Excel'de ya da başka bir programda açık olduğu için diskten "
+                                f"silinemedi:\n{r['file_path']}")
 
 
 def attach_context_menu(table: QTableWidget, page, ctx: Ctx, archived=False):
@@ -199,9 +213,9 @@ def attach_context_menu(table: QTableWidget, page, ctx: Ctx, archived=False):
             st = m.addMenu("Durumu değiştir")
             for k, v in STATUSES.items():
                 st.addAction(v, lambda k=k: (ctx.db.update_report(rid, status=k), ctx.changed.emit()))
-            m.addAction("Arşivle", lambda: (services.archive_report(ctx.db, rid), ctx.changed.emit()))
+            m.addAction("Arşivle", lambda: archive_action(page, ctx, rid))
         else:
-            m.addAction("Arşivden geri al", lambda: (services.restore_report(ctx.db, rid), ctx.changed.emit()))
+            m.addAction("Arşivden geri al", lambda: archive_action(page, ctx, rid, restore=True))
         m.addSeparator()
         m.addAction("Sil…", lambda: delete_report(page, ctx, rid))
         m.exec(table.viewport().mapToGlobal(pos))

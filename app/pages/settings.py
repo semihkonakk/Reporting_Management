@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QFileDialog, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit,
-                               QMessageBox, QPushButton, QTableWidgetItem)
+                               QMessageBox, QPushButton, QSpinBox, QTableWidgetItem)
 
 from .. import services, theme, utils
 from ..db import PERIODS
@@ -55,6 +55,12 @@ class SettingsPage(Page):
         prow.addWidget(self.py); prow.addWidget(pb); prow.addWidget(pt)
         f2.addRow("Veri klasörü", drow)
         f2.addRow("Python yolu", prow)
+        self.keep = QSpinBox(); self.keep.setRange(0, 1000); self.keep.setSpecialValueText("Sınırsız")
+        self.keep.setSuffix(" dosya")
+        self.keep.setToolTip("Her ham data kaynağı için uygulamada saklanacak en yeni dosya sayısı. Daha eskilerin "
+                             "uygulamadaki kopyaları silinir; orijinal dosyalarınıza dokunulmaz. 0 = sınırsız.")
+        self.keep.editingFinished.connect(self._save_keep)
+        f2.addRow("Kaynak başına sakla", self.keep)
         env.lay.addLayout(f2)
         hint = label("Betikleriniz pandas/openpyxl gibi paketleri kullanıyorsa, bu paketlerin kurulu olduğu "
                      "Python'u seçin (örn. C:\\Users\\…\\AppData\\Local\\Programs\\Python\\Python312\\python.exe).",
@@ -93,6 +99,13 @@ class SettingsPage(Page):
         self.db.set("categories", ",".join(c.strip() for c in self.cats.text().split(",") if c.strip()))
         self.db.set("python_path", self.py.text().strip())
         self.ctx.changed.emit()
+
+    def _save_keep(self):
+        self.db.set("ham_data_sakla", str(self.keep.value()))
+        n = sum(services.prune_source(self.db, s["id"]) for s in self.db.sources())
+        if n:
+            self.ctx.toast.emit(f"{n} eski ham data kopyası silindi")
+            self.ctx.changed.emit()
 
     def _change_dir(self):
         p = QFileDialog.getExistingDirectory(self, "Veri klasörü seçin", str(data_dir()))
@@ -175,6 +188,7 @@ class SettingsPage(Page):
         self.user_title.setText(self.db.get("user_title"))
         self.cats.setText(", ".join(self.db.categories()))
         self.py.setText(self.db.get("python_path"))
+        self.keep.setValue(services.keep_per_source(self.db))
         if "(yeniden" not in self.data_dir.text():
             self.data_dir.setText(str(data_dir()))
         for le in (self.user_name, self.user_title, self.cats, self.py, self.data_dir):

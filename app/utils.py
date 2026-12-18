@@ -103,6 +103,62 @@ def _mem(path: str):
         return io.BytesIO(f.read())
 
 
+# Okunan tabloları dosyanın imzasıyla (yol, değişiklik zamanı, boyut) bellekte tutar. Aynı dosya
+# önizleme, analiz ve rapor için tekrar tekrar diskten okunmaz; dosya değişince imza da değişir.
+import threading
+from collections import OrderedDict
+
+_CACHE: "OrderedDict[tuple, object]" = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+_CACHE_MAX = 12
+
+
+def _sig(path: str) -> tuple | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.normcase(os.path.abspath(path)), st.st_mtime_ns, st.st_size)
+
+
+def _cache_get(key):
+    with _CACHE_LOCK:
+        if key in _CACHE:
+            _CACHE.move_to_end(key)
+            return _CACHE[key]
+    return None
+
+
+def _cache_put(key, value) -> None:
+    with _CACHE_LOCK:
+        _CACHE[key] = value
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
+
+
+def _copy(v):
+    if isinstance(v, dict):
+        return {k: f.copy() for k, f in v.items()}
+    return v.copy()
+
+
+def cache_alias(src: str, dst: str) -> None:
+    """dst, src'nin birebir kopyasıysa (copy2) src için okunmuş tabloları dst için de kullan."""
+    a, b = _sig(src), _sig(dst)
+    if not a or not b or a[1:] != b[1:]:
+        return
+    with _CACHE_LOCK:
+        items = [(k, v) for k, v in _CACHE.items() if k[1] == a]
+    for k, v in items:
+        _cache_put((k[0], b) + k[2:], v)
+
+
+def clear_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHE.clear()
+
+
 def sheet_names(path: str) -> list[str]:
     if Path(path).suffix.lower() == ".csv":
         return []
@@ -117,10 +173,39 @@ def read_all_sheets(path: str, header: int = 0) -> dict[str, pd.DataFrame]:
     """Excel dosyasındaki tüm sayfaları {sayfa adı: DataFrame} olarak okur."""
     if Path(path).suffix.lower() == ".csv":
         return {Path(path).stem: read_table(path, header=header)}
-    return pd.read_excel(_mem(path), sheet_name=None, header=header, engine=excel_engine(path))
+    sig = _sig(path)
+    key = ("all", sig, header)
+    hit = _cache_get(key) if sig else None
+    if hit is not None:
+        return _copy(hit)
+    frames = pd.read_excel(_mem(path), sheet_name=None, header=header, engine=excel_engine(path))
+    if sig:
+        _cache_put(key, frames)
+    return _copy(frames)
 
 
 def read_table(path: str, sheet: str | None = None, nrows: int | None = None, header: int = 0) -> pd.DataFrame:
+    if nrows is not None:
+        return _read_table(path, sheet, nrows, header)
+    sig = _sig(path)
+    if not sig:
+        return _read_table(path, sheet, nrows, header)
+    key = ("t", sig, sheet or 0, header)
+    hit = _cache_get(key)
+    if hit is None:
+        frames = _cache_get(("all", sig, header))  # tüm sayfalar daha önce okunduysa oradan al
+        if frames is not None:
+            names = list(frames)
+            name = sheet if sheet is not None else (names[0] if names else None)
+            hit = frames.get(name) if name is not None else None
+    if hit is not None:
+        return hit.copy()
+    df = _read_table(path, sheet, nrows, header)
+    _cache_put(key, df)
+    return df.copy()
+
+
+def _read_table(path: str, sheet: str | None = None, nrows: int | None = None, header: int = 0) -> pd.DataFrame:
     ext = Path(path).suffix.lower()
     if ext == ".csv":
         for enc in ("utf-8-sig", "cp1254", "latin-1"):

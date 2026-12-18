@@ -95,17 +95,39 @@ class _Worker(QObject):
         return {"ok": True, "log": "\n".join(l for l in lines if l)}
 
 
+_RUNNING: list = []  # çalışan iş parçacıkları; pencere kapansa da iş bitene kadar yaşar
+
+
 def run_async(parent: QObject, action: str, callback) -> None:
-    th = QThread(parent)
+    """İşi arka planda çalıştırır. İş parçacığı pencereye bağlı değildir: pencere iş sürerken kapatılsa
+    bile iş parçacığı yok edilmez (önceden 'QThread destroyed while running' ile uygulama kapanıyordu)."""
+    th = QThread()
     w = _Worker(action)
     w.moveToThread(th)
     th.started.connect(w.run)
     w.done.connect(callback)
     w.done.connect(th.quit)
-    th.finished.connect(w.deleteLater)
-    th.finished.connect(th.deleteLater)
-    parent._upd_refs = getattr(parent, "_upd_refs", []) + [(th, w)]  # çöp toplayıcıdan koru
+    entry = (th, w)
+    _RUNNING.append(entry)
+
+    def _cleanup():
+        if entry in _RUNNING:
+            _RUNNING.remove(entry)
+        w.deleteLater()
+        th.deleteLater()
+
+    th.finished.connect(_cleanup)
     th.start()
+
+
+def busy() -> bool:
+    return any(th.isRunning() for th, _ in _RUNNING)
+
+
+def wait_all(ms: int = 5000) -> None:
+    """Uygulama kapanırken süren denetim/güncelleme işlerinin bitmesini bekler."""
+    for th, _ in list(_RUNNING):
+        th.wait(ms)
 
 
 def restart_app() -> None:
@@ -143,12 +165,26 @@ class UpdateDialog(QDialog):
         row.addWidget(self.close_btn)
         row.addWidget(self.action_btn)
         lay.addLayout(row)
+        self._applying = False
         if info:
             self._checked(info)
         else:
             run_async(self, "check", self._checked)
 
+    def reject(self):
+        # Güncelleme uygulanırken (git pull / pip) pencere kapatılamaz; yarım güncelleme olmasın.
+        if self._applying:
+            return
+        super().reject()
+
+    def closeEvent(self, e):
+        if self._applying:
+            e.ignore()
+            return
+        super().closeEvent(e)
+
     def _fail(self, msg: str):
+        self._applying = False
         self.title.setText("Güncelleme yapılamadı")
         self.title.setStyleSheet(f"color:{theme.RED};")
         self.sub.setText(msg)
@@ -174,9 +210,12 @@ class UpdateDialog(QDialog):
         self.action_btn.setEnabled(False)
         self.close_btn.setEnabled(False)
         self.title.setText("Güncelleniyor…")
+        self.sub.setText("Lütfen bekleyin, bu pencere işlem bitince kapatılabilir.")
+        self._applying = True
         run_async(self, "apply", self._applied)
 
     def _applied(self, res: dict):
+        self._applying = False
         if "error" in res:
             return self._fail(res["error"])
         self.title.setText("Güncelleme tamamlandı ✓")
