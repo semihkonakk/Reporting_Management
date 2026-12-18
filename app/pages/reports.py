@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime as dt
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QMessageBox, QPushButton, QWidget
 
 from .. import services, theme, utils
 from ..db import PERIODS, STATUSES
@@ -132,7 +132,18 @@ class ReportsPage(Page):
     def _run_script(self, sid: int):
         if any(d["script_id"] == sid for d in services.report_defs(self.db)):
             from ..report_runner import run_report
-            run_report(self, self.ctx, sid)
+            day = None
+            today = dt.date.today()
+            if self.period == "gunluk" and self.anchor != today:
+                if self.anchor > today:
+                    QMessageBox.information(self, "İleri tarih", "İleri bir tarih için rapor oluşturulamaz.")
+                    return
+                if QMessageBox.question(
+                        self, "Geçmiş gün", f"Rapor {utils.tr_date(self.anchor)} tarihi için, o güne ait yüklenmiş "
+                        "ham datalarla oluşturulsun mu?") != QMessageBox.StandardButton.Yes:
+                    return
+                day = self.anchor
+            run_report(self, self.ctx, sid, day)
             return
         dlg = NewReportDialog(self.db, self, period=self.period, script_id=sid)
         if dlg.exec() == QDialog.DialogCode.Accepted:

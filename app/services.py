@@ -15,15 +15,26 @@ from .paths import data_dir
 
 
 # ---------------------------------------------------------------------- ham data
-def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None,
-                   source_id: int | None = None, header_row: int | None = None, remember: bool = True) -> int:
-    """Dosyayı ham_data klasörüne kopyalar ve verilen kaynağa bağlar. remember=True ise dosya adı
-    kalıbı bu kaynakla eşleştirilir; bir sonraki benzer dosyada kaynak otomatik seçilir."""
+def source_header(db: Database, source_id: int | None) -> int:
+    """Kaynağın başlık satırı (1'den başlar)."""
     src_row = db.source(source_id)
-    header_row = header_row or (src_row["header_row"] if src_row else 1) or 1
+    return (src_row["header_row"] if src_row else 1) or 1
+
+
+def import_dataset(db: Database, src: str, sheet: str | None = None, name: str | None = None,
+                   source_id: int | None = None, header_row: int | None = None, remember: bool = True,
+                   copy_path: str | None = None) -> int:
+    """Dosyayı ham_data klasörüne kopyalar ve verilen kaynağa bağlar. remember=True ise dosya adı
+    kalıbı bu kaynakla eşleştirilir; bir sonraki benzer dosyada kaynak otomatik seçilir.
+    copy_path verilirse (aynı dosyanın başka sayfası daha önce yüklendiyse) yeni kopya alınmaz."""
+    header_row = header_row or source_header(db, source_id)
     df = utils.read_table(src, sheet, header=header_row - 1)
-    dst = utils.copy_into(src, data_dir() / "ham_data",
-                          f"{dt.date.today():%Y%m%d}_{utils.slug(Path(src).stem)}")
+    if copy_path and Path(copy_path).exists():
+        dst = Path(copy_path)
+    else:
+        dst = utils.copy_into(src, data_dir() / "ham_data",
+                              f"{dt.date.today():%Y%m%d}_{utils.slug(Path(src).stem)}")
+        utils.cache_alias(src, str(dst))
     did = db.add_dataset(
         name=name or (Path(src).stem + (f" · {sheet}" if sheet else "")),
         file_path=str(dst), original_path=src, sheet=sheet,
@@ -31,7 +42,50 @@ def import_dataset(db: Database, src: str, sheet: str | None = None, name: str |
         source_id=source_id, header_row=header_row, file_mtime=Path(src).stat().st_mtime)
     if remember and source_id:
         db.remember(name_key(src), source_id)
+    if source_id:
+        prune_source(db, source_id)
     return did
+
+
+def keep_per_source(db: Database) -> int:
+    try:
+        return max(int(db.get("ham_data_sakla", "30") or 0), 0)
+    except ValueError:
+        return 30
+
+
+def delete_dataset(db: Database, did: int) -> None:
+    """Kaydı ve ham_data'daki kopyayı siler (aynı kopyayı kullanan başka sayfa kaydı yoksa)."""
+    d = db.dataset(did)
+    if not d:
+        return
+    db.delete_dataset(did)
+    fp = d["file_path"]
+    if fp and not db.one("SELECT 1 FROM datasets WHERE file_path=?", (fp,)):
+        try:
+            if Path(fp).resolve().parent == (data_dir() / "ham_data").resolve():
+                Path(fp).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def prune_source(db: Database, sid: int) -> int:
+    """Kaynak başına en yeni N dosyayı tutar, daha eskilerinin uygulamadaki kopyalarını siler.
+    Orijinal dosyalara dokunulmaz. N = Ayarlar'daki 'ham_data_sakla' (0 = sınırsız)."""
+    keep = keep_per_source(db)
+    if not keep:
+        return 0
+    rows = db.q("SELECT id, file_path FROM datasets WHERE source_id=? ORDER BY imported_at DESC, id DESC", (sid,))
+    files: list[str] = []
+    old_ids = []
+    for r in rows:
+        if r["file_path"] not in files:
+            files.append(r["file_path"])
+        if len(files) > keep:
+            old_ids.append(r["id"])
+    for did in old_ids:
+        delete_dataset(db, did)
+    return len(old_ids)
 
 
 def set_dataset_source(db: Database, did: int, source_id: int | None) -> None:
@@ -47,12 +101,32 @@ _AYLAR = ["ocak", "şubat", "subat", "mart", "nisan", "mayıs", "mayis", "hazira
           "october", "november", "december"]
 
 
+_FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
+
+
+def _fold(text: str) -> str:
+    """Türkçe karakterleri sadeleştirip küçük harfe çevirir: 'İSTANBUL Satış' -> 'istanbul satis'.
+    (Python'da 'İ'.lower() noktalı iki karakter üretir; bu yüzden önce I/İ elle çevrilir.)"""
+    return text.replace("İ", "i").replace("I", "i").lower().translate(_FOLD)
+
+
 def name_key(path: str) -> str:
     """Dosya adından tarih/sayı kısımlarını atar: 'Vatan Stok 9 Aralık.xlsb' -> 'vatan stok'."""
-    stem = Path(path).stem.lower().replace("İ", "i")
+    stem = _fold(Path(path).stem)
     words = re.split(r"[\s_\-.()]+", stem)
     keep = [w for w in words if w and not re.search(r"\d", w) and w not in _AYLAR]
     return " ".join(keep)
+
+
+def migrate_name_keys(db: Database) -> None:
+    """Kaynak hafızasını yeni ad anahtarına (Türkçe karakterden bağımsız) taşır; eski anahtarlar zararsız kalır."""
+    if db.get("name_key_v2") == "1":
+        return
+    for r in db.q("SELECT original_path, file_path, source_id FROM datasets WHERE source_id IS NOT NULL ORDER BY id"):
+        key = name_key(r["original_path"] or r["file_path"] or "")
+        if key and not db.memory_source(key):
+            db.remember(key, r["source_id"])
+    db.set("name_key_v2", "1")
 
 
 def guess_source(db: Database, path: str) -> int | None:
@@ -66,6 +140,73 @@ def guess_source(db: Database, path: str) -> int | None:
         if s["pattern"] and any(fnmatch.fnmatch(fname, p.strip().lower()) for p in s["pattern"].split(";") if p.strip()):
             return s["id"]
     return None
+
+
+_AY_NO = {"ocak": 1, "subat": 2, "mart": 3, "nisan": 4, "mayis": 5, "haziran": 6, "temmuz": 7, "agustos": 8,
+          "eylul": 9, "ekim": 10, "kasim": 11, "aralik": 12}
+
+
+def name_date(path: str, ref: dt.date | None = None) -> dt.date | None:
+    """Dosya adındaki tarihi bulur: 20261217, 2026-12-17, 17.12.2026, 17_12_26, '17 Aralık (2026)'.
+    Yıl yazmıyorsa ref (dosya tarihi) yılı kullanılır."""
+    stem = _fold(Path(path).stem)
+    ref = ref or dt.date.today()
+
+    def mk(y, m, d):
+        try:
+            y = int(y)
+            if y < 100:
+                y += 2000
+            return dt.date(y, int(m), int(d))
+        except ValueError:
+            return None
+
+    for rx, order in ((r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)", "ymd"),
+                      (r"(?<!\d)(20\d{2})[._\-](\d{1,2})[._\-](\d{1,2})(?!\d)", "ymd"),
+                      (r"(?<!\d)(\d{1,2})[._\-](\d{1,2})[._\-](20\d{2}|\d{2})(?!\d)", "dmy")):
+        m = re.search(rx, stem)
+        if m:
+            a, b, c = m.groups()
+            d = mk(a, b, c) if order == "ymd" else mk(c, b, a)
+            if d:
+                return d
+    m = re.search(r"(?<!\d)(\d{1,2})[\s_\-.]*(" + "|".join(_AY_NO) + r")(?:[\s_\-.]*(20\d{2}))?", stem)
+    if m:
+        d = mk(m.group(3) or ref.year, _AY_NO[m.group(2)], m.group(1))
+        if d and not m.group(3) and d > ref + dt.timedelta(days=31):
+            d = mk(ref.year - 1, _AY_NO[m.group(2)], m.group(1))  # Ocak'ta yüklenen 'Aralık' dosyası
+        return d
+    return None
+
+
+def data_date(ds) -> tuple[dt.date, bool]:
+    """Ham datanın ait olduğu gün: dosya adında tarih varsa o (True), yoksa dosyanın kaydedilme günü (False)."""
+    saved = (dt.datetime.fromtimestamp(ds["file_mtime"]) if ds["file_mtime"]
+             else dt.datetime.fromisoformat(ds["imported_at"])).date()
+    nd = name_date(ds["original_path"] or ds["file_path"] or "", saved)
+    return (nd, True) if nd else (saved, False)
+
+
+def is_stale(ds, day: dt.date) -> bool:
+    """day günü için hazırlanan raporda bu dosya eski mi? Adında tarih olan dosyalar genelde bir önceki günün
+    verisini taşır (ör. 18'inde inen 'Samsung_Daily_20261217'), bu yüzden en fazla 1 gün geriden gelebilir."""
+    d, from_name = data_date(ds)
+    return d < day - dt.timedelta(days=1) if from_name else d < day
+
+
+def dataset_for_day(db: Database, sid: int, day: dt.date):
+    """Geçmiş bir gün için o gün hazır olan en yeni dosya. Adında tarih olan dosyalar bir önceki günün verisini
+    taşıdığından (18'inin raporu '..._20261217' dosyasıyla yapılır) en fazla day-1 tarihli olanlar seçilir;
+    adında tarih olmayanlarda dosyanın kaydedildiği gün day'i geçmemelidir."""
+    best, best_key = None, None
+    for r in db.q("SELECT * FROM datasets WHERE source_id=?", (sid,)):
+        d, from_name = data_date(r)
+        if d > (day - dt.timedelta(days=1) if from_name else day):
+            continue
+        key = (d, r["imported_at"] or "", r["id"])
+        if best_key is None or key > best_key:
+            best, best_key = r, key
+    return best
 
 
 def latest_for_source(db: Database, sid: int):
@@ -133,8 +274,9 @@ def newest_file_for_source(db: Database, sid: int) -> Path | None:
     return max(hits, key=lambda p: p.stat().st_mtime) if hits else None
 
 
-def auto_import(db: Database, rdef: dict) -> list[str]:
-    """Her girdinin kaynağı için arama klasöründeki (Masaüstü) en yeni dosyayı, daha önce yüklenmemişse içe aktarır."""
+def auto_import(db: Database, rdef: dict, prefetch=None) -> list[str]:
+    """Her girdinin kaynağı için arama klasöründeki (Masaüstü) en yeni dosyayı, daha önce yüklenmemişse içe aktarır.
+    prefetch(yol, başlık) verilirse dosya önce onunla (arka planda) okunur."""
     done = []
     for i in rdef["inputs"]:
         sid = i.get("source_id")
@@ -148,6 +290,8 @@ def auto_import(db: Database, rdef: dict) -> list[str]:
             continue
         if cur and (cur["file_mtime"] or 0) > f.stat().st_mtime:
             continue  # elle yüklenen daha yeni
+        if prefetch:
+            prefetch(str(f), source_header(db, sid) - 1)
         import_dataset(db, str(f), None, f.stem, source_id=sid)
         done.append(f.name)
     return done
@@ -283,6 +427,23 @@ def report_from_file(db: Database, src: str, name: str, period: str, category: s
                          status=status, script_id=script_id, dataset_id=dataset_id)
 
 
+class FileInUseError(Exception):
+    """Dosya başka bir programda (genelde Excel) açık olduğu için taşınamadı/silinemedi."""
+
+
+def _move(src: str, dst: Path) -> None:
+    try:
+        shutil.move(src, dst)
+    except OSError as e:
+        if dst.exists() and Path(src).exists():
+            try:
+                dst.unlink()  # sürücüler arası taşımada yarım kalan kopyayı temizle
+            except OSError:
+                pass
+        raise FileInUseError(f"“{Path(src).name}” taşınamadı. Dosya Excel'de ya da başka bir programda açık olabilir; "
+                             f"kapatıp tekrar deneyin.\n\n({e})") from e
+
+
 def archive_report(db: Database, rid: int) -> None:
     r = db.report(rid)
     new_path = r["file_path"]
@@ -291,7 +452,7 @@ def archive_report(db: Database, rid: int) -> None:
         folder = data_dir() / "arsiv" / r["period"] / year
         folder.mkdir(parents=True, exist_ok=True)
         dst = utils.unique_path(folder / Path(r["file_path"]).name)
-        shutil.move(r["file_path"], dst)
+        _move(r["file_path"], dst)
         new_path = str(dst)
     db.update_report(rid, archived=1, archived_at=dt.datetime.now().isoformat(sep=" ", timespec="seconds"),
                      file_path=new_path)
@@ -302,19 +463,22 @@ def restore_report(db: Database, rid: int) -> None:
     new_path = r["file_path"]
     if r["file_path"] and Path(r["file_path"]).exists():
         dst = utils.unique_path(report_folder(r["period"]) / Path(r["file_path"]).name)
-        shutil.move(r["file_path"], dst)
+        _move(r["file_path"], dst)
         new_path = str(dst)
     db.update_report(rid, archived=0, archived_at=None, file_path=new_path)
 
 
-def delete_report(db: Database, rid: int, delete_file: bool) -> None:
+def delete_report(db: Database, rid: int, delete_file: bool) -> bool:
+    """Kaydı siler. Dosya da silinmek istenip silinemediyse (Excel'de açık) False döner; kayıt yine silinir."""
     r = db.report(rid)
+    ok = True
     if delete_file and r["file_path"]:
         try:
             Path(r["file_path"]).unlink(missing_ok=True)
         except OSError:
-            pass
+            ok = False
     db.delete_report(rid)
+    return ok
 
 
 def export_report_file(db: Database, rid: int, dst: str) -> None:
@@ -374,3 +538,39 @@ def script_command(db: Database, script_path: str, input_path: str | None, outpu
     for k, v in (named_inputs or {}).items():
         args += [f"--girdi-{k}", v]
     return python_executable(db), args
+
+
+# ---------------------------------------------------------------------- bakım
+def daily_backup(db: Database, keep: int = 14) -> Path | None:
+    """Günde bir kez rapor.db'nin yedeğini 'yedek' klasörüne alır, en yeni `keep` yedeği tutar."""
+    import sqlite3
+    folder = data_dir() / "yedek"
+    folder.mkdir(parents=True, exist_ok=True)
+    dst = folder / f"rapor_{dt.date.today():%Y%m%d}.db"
+    if not dst.exists():
+        tmp = dst.with_suffix(".tmp")
+        con = sqlite3.connect(str(tmp))
+        try:
+            db.conn.backup(con)
+        finally:
+            con.close()
+        tmp.replace(dst)
+    for old in sorted(folder.glob("rapor_*.db"))[:-keep]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return dst
+
+
+def cleanup_temp(days: int = 2) -> None:
+    """Betik çalıştırmalarından kalan eski geçici klasörleri (%TEMP%\\rapor_*) siler."""
+    import tempfile
+    import time
+    limit = time.time() - days * 86400
+    for d in Path(tempfile.gettempdir()).glob("rapor_*"):
+        try:
+            if d.is_dir() and d.stat().st_mtime < limit:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass

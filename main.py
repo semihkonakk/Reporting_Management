@@ -53,8 +53,14 @@ def main() -> int:
         services.seed_bundled_scripts(db)
         services.ensure_default_sources(db)
         services.refdata_whole_file_migration(db)
+        services.migrate_name_keys(db)
     except Exception:  # noqa
         pass
+    for job in (services.daily_backup, lambda _db: services.cleanup_temp()):
+        try:
+            job(db)
+        except Exception:  # noqa
+            pass
     w = MainWindow(db)
     w.show()
     return app.exec()

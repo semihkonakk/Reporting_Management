@@ -8,7 +8,7 @@ import pandas as pd
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton, QSpinBox, QTableView)
 
-from .. import charts, services, utils
+from .. import busy, charts, services, utils
 from ..db import STATUSES
 from ..icons import icon
 from ..paths import data_dir
@@ -96,8 +96,10 @@ class AnalysisPage(Page):
                 self.df = self._report_frame()
             elif isinstance(src, str) and src.startswith("ref:"):
                 _, rid, *sheet = src.split(":", 2)
+                busy.refdata(self, self.db, int(rid))
                 self.df = services.load_refdata(self.db, int(rid), sheet[0] if sheet else None)
             else:
+                busy.dataset(self, self.db, src)
                 self.df = services.load_dataset(self.db, src)
         except Exception as e:  # noqa
             QMessageBox.critical(self, "Okunamadı", str(e))

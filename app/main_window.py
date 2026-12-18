@@ -352,4 +352,5 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self.db.set("note", self.right.note.toPlainText())
+        updater.wait_all(5000)
         super().closeEvent(e)
