@@ -154,7 +154,7 @@ class Database:
             for i, t in enumerate(DEFAULT_TASKS):
                 self.conn.execute("INSERT INTO tasks(title, sort) VALUES (?, ?)", (t, i))
         defaults = {
-            "user_name": "Kullanıcı",
+            "user_name": "Semih KONAK",
             "user_title": "Rapor Sorumlusu",
             "categories": ",".join(DEFAULT_CATEGORIES),
             "note": "",
@@ -162,6 +162,7 @@ class Database:
         }
         for k, v in defaults.items():
             self.conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+        self.conn.execute("UPDATE settings SET value='Semih KONAK' WHERE key='user_name' AND value IN ('Kullanıcı', '')")
         self.conn.commit()
 
     # ------------------------------------------------------------------ ayarlar

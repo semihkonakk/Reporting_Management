@@ -95,13 +95,29 @@ def excel_engine(path: str) -> str | None:
     return "pyxlsb" if Path(path).suffix.lower() == ".xlsb" else None
 
 
+def _mem(path: str):
+    """Dosyayı belleğe alıp hemen kapatır. Böylece uygulama açıkken Excel dosyayı
+    kilitli görmez ve kaydedebilir."""
+    import io
+    with open(path, "rb") as f:
+        return io.BytesIO(f.read())
+
+
 def sheet_names(path: str) -> list[str]:
     if Path(path).suffix.lower() == ".csv":
         return []
     try:
-        return list(pd.ExcelFile(path, engine=excel_engine(path)).sheet_names)
+        with pd.ExcelFile(_mem(path), engine=excel_engine(path)) as xf:
+            return list(xf.sheet_names)
     except Exception:
         return []
+
+
+def read_all_sheets(path: str, header: int = 0) -> dict[str, pd.DataFrame]:
+    """Excel dosyasındaki tüm sayfaları {sayfa adı: DataFrame} olarak okur."""
+    if Path(path).suffix.lower() == ".csv":
+        return {Path(path).stem: read_table(path, header=header)}
+    return pd.read_excel(_mem(path), sheet_name=None, header=header, engine=excel_engine(path))
 
 
 def read_table(path: str, sheet: str | None = None, nrows: int | None = None, header: int = 0) -> pd.DataFrame:
@@ -109,13 +125,13 @@ def read_table(path: str, sheet: str | None = None, nrows: int | None = None, he
     if ext == ".csv":
         for enc in ("utf-8-sig", "cp1254", "latin-1"):
             try:
-                return pd.read_csv(path, sep=None, engine="python", encoding=enc, nrows=nrows, header=header)
+                return pd.read_csv(_mem(path), sep=None, engine="python", encoding=enc, nrows=nrows, header=header)
             except UnicodeDecodeError:
                 continue
         raise ValueError("CSV dosyası okunamadı")
     if ext == ".pdf":
         raise ValueError("PDF dosyaları tablo olarak açılamaz")
-    return pd.read_excel(path, sheet_name=sheet or 0, nrows=nrows, header=header, engine=excel_engine(path))
+    return pd.read_excel(_mem(path), sheet_name=sheet or 0, nrows=nrows, header=header, engine=excel_engine(path))
 
 
 # ---------------------------------------------------------------------- Excel

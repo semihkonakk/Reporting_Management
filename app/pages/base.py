@@ -18,6 +18,7 @@ class Ctx(QObject):
     """Sayfalar arası paylaşılan durum."""
     changed = Signal()          # veri değişti, her şeyi yenile
     navigate = Signal(str, object)  # sayfa anahtarı, parametre
+    toast = Signal(str)         # kısa bildirim kutucuğu
 
     def __init__(self, db: Database):
         super().__init__()
@@ -158,7 +159,7 @@ def fill_report_table(table: QTableWidget, rows, ctx: Ctx, page: QWidget, archiv
                 it.setData(Qt.ItemDataRole.UserRole, r["id"])
                 table.setItem(i, c, it)
     fit_widget_columns(table)
-    table.setMinimumHeight(min(60 + 44 * max(len(rows), 3), 60 + 44 * 12))
+    table.setFixedHeight(min(56 + 44 * max(len(rows), 1), 56 + 44 * 12))
 
 
 def edit_report(page, ctx: Ctx, rid: int):

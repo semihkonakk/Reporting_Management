@@ -137,6 +137,9 @@ QHeaderView::section {{
     border: none; border-bottom: 1px solid {BORDER}; padding: 8px;
 }}
 QTableCornerButton::section {{ background: #F6F8FB; border: none; }}
+QHeaderView {{ background: {SURFACE}; }}
+QHeaderView::section:vertical {{ background: {SURFACE}; color: {TEXT_MUTED}; border: none;
+    border-bottom: 1px solid #EEF1F5; padding: 0 6px; font-weight: 500; }}
 
 QCheckBox {{ font-size: 12.5px; spacing: 9px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid {BORDER_STRONG}; background: white; }}

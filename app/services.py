@@ -176,14 +176,16 @@ def refresh_refdata(db: Database, rid: int) -> None:
     p = Path(r["path"])
     if not p.exists():
         raise FileNotFoundError(f"Dosya bulunamadı: {p}")
-    sheets = utils.sheet_names(str(p))
-    sheet = r["sheet"] if r["sheet"] in sheets else None
-    df = utils.read_table(str(p), sheet or (sheets[0] if sheets else None), header=max((r["header_row"] or 1) - 1, 0))
-    db.update_refdata(rid, mtime=p.stat().st_mtime, rows=len(df), cols=len(df.columns),
-                      sheets="|".join(sheets), checked_at=dt.datetime.now().isoformat(sep=" ", timespec="seconds"))
+    mtime = p.stat().st_mtime
+    frames = utils.read_all_sheets(str(p), header=max((r["header_row"] or 1) - 1, 0))  # tüm dosya
+    sheets = list(frames)
+    db.update_refdata(rid, mtime=mtime, rows=sum(len(f) for f in frames.values()),
+                      cols=max((len(f.columns) for f in frames.values()), default=0),
+                      sheet=None, sheets="|".join(sheets),
+                      checked_at=dt.datetime.now().isoformat(sep=" ", timespec="seconds"))
 
 
-def add_refdata(db: Database, path: str, name: str, key: str, sheet: str | None,
+def add_refdata(db: Database, path: str, name: str, key: str, sheet: str | None = None,
                 header_row: int = 1, description: str = "") -> int:
     old = db.refdata_by_key(key)
     if old and not old["checked_at"]:
@@ -204,10 +206,20 @@ def add_refdata(db: Database, path: str, name: str, key: str, sheet: str | None,
     return rid
 
 
+def refdata_whole_file_migration(db: Database) -> None:
+    """Eski sürümde tek sayfaya bağlanan sabit verileri tüm dosyayı kapsayacak şekilde yeniden okur."""
+    for r in db.refdatas():
+        if r["sheet"]:
+            try:
+                refresh_refdata(db, r["id"])
+            except Exception:  # noqa
+                db.update_refdata(r["id"], sheet=None)
+
+
 def load_refdata(db: Database, rid: int, sheet: str | None = None) -> pd.DataFrame:
     r = db.refdata(rid)
     sheets = [s for s in (r["sheets"] or "").split("|") if s]
-    use = sheet or r["sheet"] or (sheets[0] if sheets else None)
+    use = sheet or (sheets[0] if sheets else None)
     return utils.read_table(r["path"], use, header=max((r["header_row"] or 1) - 1, 0))
 
 

@@ -95,7 +95,8 @@ class AnalysisPage(Page):
             if src == "reports":
                 self.df = self._report_frame()
             elif isinstance(src, str) and src.startswith("ref:"):
-                self.df = services.load_refdata(self.db, int(src[4:]))
+                _, rid, *sheet = src.split(":", 2)
+                self.df = services.load_refdata(self.db, int(rid), sheet[0] if sheet else None)
             else:
                 self.df = services.load_dataset(self.db, src)
         except Exception as e:  # noqa
@@ -198,7 +199,12 @@ class AnalysisPage(Page):
         self.source.clear()
         self.source.addItem("Rapor istatistikleri", "reports")
         for r in self.db.refdatas():
-            self.source.addItem(f"Sabit veri: {r['name']}", f"ref:{r['id']}")
+            sheets = [x for x in (r["sheets"] or "").split("|") if x]
+            if len(sheets) > 1:
+                for sh in sheets:
+                    self.source.addItem(f"Sabit veri: {r['name']} · {sh}", f"ref:{r['id']}:{sh}")
+            else:
+                self.source.addItem(f"Sabit veri: {r['name']}", f"ref:{r['id']}")
         for d in self.db.datasets():
             self.source.addItem(f"Ham data: {d['name']}", d["id"])
         self.source.setCurrentIndex(max(self.source.findData(cur), 0))

@@ -48,7 +48,8 @@ class SettingsPage(Page):
         opn = QPushButton("Aç"); opn.clicked.connect(lambda: utils.open_path(data_dir()))
         drow.addWidget(self.data_dir); drow.addWidget(chg); drow.addWidget(opn)
         prow = QHBoxLayout()
-        self.py = QLineEdit(); self.py.setPlaceholderText("Boş bırakılırsa otomatik bulunur")
+        self.py = QLineEdit(); self.py.setPlaceholderText("Otomatik")
+        self.py.setToolTip("Boş bırakılırsa otomatik bulunur")
         pb = QPushButton("Gözat…"); pb.clicked.connect(self._browse_py)
         pt = QPushButton("Test et"); pt.clicked.connect(self._test_py)
         prow.addWidget(self.py); prow.addWidget(pb); prow.addWidget(pt)
@@ -87,7 +88,7 @@ class SettingsPage(Page):
 
     # ------------------------------------------------------------------
     def _save_profile(self):
-        self.db.set("user_name", self.user_name.text().strip() or "Kullanıcı")
+        self.db.set("user_name", self.user_name.text().strip() or "Semih KONAK")
         self.db.set("user_title", self.user_title.text().strip())
         self.db.set("categories", ",".join(c.strip() for c in self.cats.text().split(",") if c.strip()))
         self.db.set("python_path", self.py.text().strip())
@@ -176,6 +177,8 @@ class SettingsPage(Page):
         self.py.setText(self.db.get("python_path"))
         if "(yeniden" not in self.data_dir.text():
             self.data_dir.setText(str(data_dir()))
+        for le in (self.user_name, self.user_title, self.cats, self.py, self.data_dir):
+            le.setCursorPosition(0)  # uzun metinlerin başı görünsün
 
         rows = self.db.scripts()
         self.scripts.setRowCount(0)
@@ -194,7 +197,7 @@ class SettingsPage(Page):
             b4 = icon_button("trash", "Kaldır", theme.RED); b4.clicked.connect(lambda _=False, x=sid: self._delete_script(x))
             self.scripts.setCellWidget(i, 4, actions_cell([b1, b2, b3, b4]))
         fit_widget_columns(self.scripts)
-        self.scripts.setMinimumHeight(60 + 44 * max(len(rows), 2))
+        self.scripts.setFixedHeight(56 + 44 * max(len(rows), 1))
 
         tasks = self.db.tasks_for(dt.date.today().isoformat())
         self.tasks.setRowCount(0)
@@ -206,4 +209,4 @@ class SettingsPage(Page):
             b.clicked.connect(lambda _=False, x=t["id"]: self._remove_task(x))
             self.tasks.setCellWidget(i, 1, actions_cell([b]))
         fit_widget_columns(self.tasks)
-        self.tasks.setMinimumHeight(60 + 44 * max(len(tasks), 2))
+        self.tasks.setFixedHeight(56 + 44 * max(len(tasks), 1))

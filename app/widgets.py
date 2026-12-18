@@ -188,6 +188,18 @@ def fit_widget_columns(t: QTableWidget) -> None:
             t.setColumnWidth(c, max(width, hdr.sectionSizeHint(c)))
 
 
+def set_columns(t: QTableWidget, stretch: tuple = (), fixed: dict | None = None) -> None:
+    """Birden çok sütunu esnek yapar, verilenleri sabit genişliğe alır; tablo yatay taşmaz."""
+    h = t.horizontalHeader()
+    h.setStretchLastSection(False)
+    t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    for c in stretch:
+        h.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch)
+    for c, w in (fixed or {}).items():
+        h.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        t.setColumnWidth(c, w)
+
+
 def setup_view(v) -> None:
     v.horizontalHeader().setStretchLastSection(True)
     v.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
@@ -199,15 +211,21 @@ class EmptyState(QWidget):
     def __init__(self, icon_name: str, title: str, text: str):
         super().__init__()
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 18, 16, 18)
+        lay.setSpacing(8)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ic = IconTile(icon_name, theme.PRIMARY, theme.PRIMARY_SOFT, 46)
         lay.addWidget(ic, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addSpacing(4)
         t = label(title, "h2")
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         s = label(text, "sub", wrap=True)
         s.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(t)
-        lay.addWidget(s)
+        s.setMinimumWidth(min(QFontMetrics(s.font()).horizontalAdvance(text) + 8, 460))
+        lay.addWidget(t, 0, Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(s, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.setMinimumHeight(190)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
 
 
 class ProgressRing(QWidget):
@@ -281,3 +299,86 @@ class DataFrameModel(QAbstractTableModel):
         if orientation == Qt.Orientation.Horizontal:
             return str(self.df.columns[section])
         return str(section + 1)
+
+
+class Toast(QFrame):
+    """Pencerenin üst ortasında birkaç saniye görünüp kaybolan bildirim kutucuğu."""
+
+    def __init__(self, parent: QWidget):
+        from PySide6.QtCore import QPropertyAnimation, QTimer
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        super().__init__(parent)
+        self.setObjectName("toast")
+        self.setStyleSheet(f"QFrame#toast {{ background: {theme.SURFACE}; border: 1px solid {theme.GREEN}; "
+                           f"border-left: 5px solid {theme.GREEN}; border-radius: 10px; }}"
+                           f"QLabel {{ background: transparent; border: none; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 18, 10)
+        lay.setSpacing(10)
+        self.ic = QLabel()
+        self.ic.setPixmap(pixmap("check", theme.GREEN, 18))
+        self.text = QLabel()
+        self.text.setStyleSheet(f"color: {theme.TEXT}; font-weight: 600; font-size: 14px;")
+        lay.addWidget(self.ic)
+        lay.addWidget(self.text)
+        self.effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.effect)
+        self.anim = QPropertyAnimation(self.effect, b"opacity", self)
+        self.anim.setDuration(350)
+        self.anim.finished.connect(self._anim_done)
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self._fade_out)
+        self.hide()
+
+    def show_message(self, text: str, ms: int = 3000):
+        self.text.setText(text)
+        self.adjustSize()
+        p = self.parentWidget()
+        self.move((p.width() - self.width()) // 2, 74)
+        start = self.effect.opacity() if self.isVisible() else 0.0
+        self.anim.stop()
+        self.effect.setOpacity(start)
+        self.raise_()
+        self.show()
+        self.anim.setStartValue(start)
+        self.anim.setEndValue(1.0)
+        self.anim.start()
+        self.timer.start(ms)
+
+    def _fade_out(self):
+        self.anim.stop()
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.start()
+
+    def _anim_done(self):
+        if self.effect.opacity() <= 0.01:
+            self.hide()
+
+
+class PathEdit(QLineEdit):
+    """Salt okunur yol alanı: uzun yolları ortadan kısaltarak gösterir (C:/Users/…/Dosya.xlsx)."""
+
+    def __init__(self, path: str = ""):
+        super().__init__()
+        self.setReadOnly(True)
+        self._path = ""
+        self.set_path(path)
+
+    def set_path(self, p: str) -> None:
+        self._path = p or ""
+        self.setToolTip(self._path)
+        self._render()
+
+    def path(self) -> str:
+        return self._path
+
+    def _render(self):
+        w = max(self.width() - 22, 60)
+        super().setText(QFontMetrics(self.font()).elidedText(self._path, Qt.TextElideMode.ElideMiddle, w))
+        self.setCursorPosition(0)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._render()
